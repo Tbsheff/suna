@@ -988,6 +988,7 @@ function writeCompose(instance: string): void {
       - "localhost:host-gateway"
     environment:
       KORTIX_PUBLIC_BACKEND_URL: \${API_PUBLIC_URL}/v1
+      KORTIX_INTERNAL_BACKEND_URL: http://kortix-api:8008/v1
       KORTIX_PUBLIC_BILLING_ENABLED: "false"
       KORTIX_PUBLIC_APP_URL: \${PUBLIC_URL}
       KORTIX_PUBLIC_AUTH_PROVIDER: \${KORTIX_PUBLIC_AUTH_PROVIDER}

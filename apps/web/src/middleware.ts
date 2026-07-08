@@ -5,6 +5,8 @@ import { createServerClient } from '@supabase/ssr';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
+type MiddlewareUser = { id: string; user_metadata?: { locale?: string } };
+
 // Marketing pages that support locale routing for SEO (/de, /it, etc.)
 const MARKETING_ROUTES = ['/', '/legal', '/support', '/templates'];
 
@@ -70,6 +72,48 @@ const BILLING_ROUTES: string[] = [];
 
 // Routes that require authentication and active subscription
 const PROTECTED_ROUTES = ['/projects', '/accounts', '/invites', '/admin'];
+
+function isFreshSelfHostBetterAuth(): boolean {
+  const provider =
+    process.env.KORTIX_PUBLIC_AUTH_PROVIDER ||
+    process.env.NEXT_PUBLIC_AUTH_PROVIDER ||
+    process.env.KORTIX_AUTH_PROVIDER;
+  const deploymentMode =
+    process.env.KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE ||
+    process.env.NEXT_PUBLIC_AUTH_DEPLOYMENT_MODE ||
+    process.env.KORTIX_AUTH_DEPLOYMENT_MODE;
+  return provider === 'better_auth' && deploymentMode === 'fresh_self_host';
+}
+
+function backendUrlForMiddleware(): string {
+  return (
+    process.env.KORTIX_INTERNAL_BACKEND_URL ||
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.BACKEND_URL ||
+    process.env.KORTIX_PUBLIC_BACKEND_URL ||
+    process.env.NEXT_PUBLIC_BACKEND_URL ||
+    'http://localhost:8008/v1'
+  ).replace(/\/$/, '');
+}
+
+async function getBetterAuthUser(request: NextRequest): Promise<MiddlewareUser | null> {
+  const cookie = request.headers.get('cookie');
+  if (!cookie) return null;
+
+  const response = await fetch(`${backendUrlForMiddleware()}/auth/get-session`, {
+    cache: 'no-store',
+    headers: {
+      accept: 'application/json',
+      cookie,
+    },
+  });
+  if (!response.ok) return null;
+
+  const data = (await response.json().catch(() => null)) as {
+    user?: { id?: string } | null;
+  } | null;
+  return data?.user?.id ? { id: data.user.id } : null;
+}
 
 // Desktop app (KortixDesktop UA) is a pure logged-in product surface. ONLY
 // these route prefixes — plus /auth/* for sign-in — are allowed to render
@@ -211,48 +255,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Create a single Supabase client instance that we'll reuse
+  const betterAuthMode = isFreshSelfHostBetterAuth();
+
+  // Create a single auth response that we'll reuse. In Supabase-backed modes
+  // this may accumulate refreshed cookies via createServerClient.setAll().
   let supabaseResponse = NextResponse.next({
     request,
-  });
-
-  // IMPORTANT: NEXT_PUBLIC_ vars are inlined at build time by Next.js, so in
-  // Docker containers they contain placeholder values. We MUST use runtime
-  // env vars (SUPABASE_URL, SUPABASE_ANON_KEY) with fallback to NEXT_PUBLIC_.
-  //
-  // SUPABASE_SERVER_URL is the internal Docker network URL (e.g. http://supabase-kong:8000)
-  // used for server-side auth calls. SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL is the
-  // public-facing URL that the browser uses. The middleware runs server-side inside
-  // the Docker container, so it needs the internal URL to reach Supabase.
-  const supabaseUrl =
-    process.env.SUPABASE_SERVER_URL ||
-    process.env.SUPABASE_URL ||
-    process.env.KORTIX_PUBLIC_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const supabaseAnonKey =
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.KORTIX_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-    cookieOptions: {
-      name: KORTIX_SUPABASE_AUTH_COOKIE,
-      path: '/',
-      sameSite: 'lax',
-    },
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        supabaseResponse = NextResponse.next({
-          request,
-        });
-        cookiesToSet.forEach(({ name, value, options }) =>
-          supabaseResponse.cookies.set(name, value, options),
-        );
-      },
-    },
   });
 
   // Fetch user ONCE and reuse for auth checks.
@@ -263,22 +271,70 @@ export async function middleware(request: NextRequest) {
   // does a client-side navigation (router.push) instead of a full page load,
   // the Set-Cookie header may not be processed, leaving the browser with a
   // stale (revoked) refresh token → "Refresh Token Not Found" on the next request.
-  let user: { id: string; user_metadata?: { locale?: string } } | null = null;
+  let user: MiddlewareUser | null = null;
   let authError: Error | null = null;
 
   const isAuthRoute = pathname === '/auth' || pathname.startsWith('/auth/');
 
   if (!isAuthRoute) {
-    try {
-      const {
-        data: { user: fetchedUser },
-        error: fetchedError,
-      } = await supabase.auth.getUser();
-      user = fetchedUser;
-      authError = fetchedError as Error | null;
-    } catch (error) {
-      // User might not be authenticated, continue
-      authError = error as Error;
+    if (betterAuthMode) {
+      try {
+        user = await getBetterAuthUser(request);
+        authError = user ? null : new Error('Better Auth session not found');
+      } catch (error) {
+        authError = error as Error;
+      }
+    } else {
+      // IMPORTANT: NEXT_PUBLIC_ vars are inlined at build time by Next.js, so in
+      // Docker containers they contain placeholder values. We MUST use runtime
+      // env vars (SUPABASE_URL, SUPABASE_ANON_KEY) with fallback to NEXT_PUBLIC_.
+      //
+      // SUPABASE_SERVER_URL is the internal Docker network URL (e.g. http://supabase-kong:8000)
+      // used for server-side auth calls. SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL is the
+      // public-facing URL that the browser uses. The middleware runs server-side inside
+      // the Docker container, so it needs the internal URL to reach Supabase.
+      const supabaseUrl =
+        process.env.SUPABASE_SERVER_URL ||
+        process.env.SUPABASE_URL ||
+        process.env.KORTIX_PUBLIC_SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL!;
+      const supabaseAnonKey =
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.KORTIX_PUBLIC_SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+        cookieOptions: {
+          name: KORTIX_SUPABASE_AUTH_COOKIE,
+          path: '/',
+          sameSite: 'lax',
+        },
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+            supabaseResponse = NextResponse.next({
+              request,
+            });
+            cookiesToSet.forEach(({ name, value, options }) =>
+              supabaseResponse.cookies.set(name, value, options),
+            );
+          },
+        },
+      });
+
+      try {
+        const {
+          data: { user: fetchedUser },
+          error: fetchedError,
+        } = await supabase.auth.getUser();
+        user = fetchedUser;
+        authError = fetchedError as Error | null;
+      } catch (error) {
+        // User might not be authenticated, continue
+        authError = error as Error;
+      }
     }
   }
 

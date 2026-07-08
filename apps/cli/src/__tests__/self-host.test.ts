@@ -77,6 +77,7 @@ describe('kortix self-host generator', () => {
     expect(compose).toContain('image: postgres:16-alpine');
     expect(compose).toContain('command: ["bun", "/app/packages/db/scripts/migrate.ts", "up"]');
     expect(compose).toContain('KORTIX_PUBLIC_AUTH_PROVIDER: ${KORTIX_PUBLIC_AUTH_PROVIDER}');
+    expect(compose).toContain('KORTIX_INTERNAL_BACKEND_URL: http://kortix-api:8008/v1');
     expect(compose).toContain('DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres');
     expect(compose).not.toContain('supabase-db:');
     expect(compose).not.toContain('supabase-auth:');
