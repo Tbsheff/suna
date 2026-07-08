@@ -5,8 +5,10 @@
  * available only when KE2E_AUTH_PROVIDER=supabase is selected explicitly.
  */
 import type { Env } from "../core/env";
+import { createRequire } from "node:module";
 
 const AUTH_TIMEOUT_MS = Number(process.env.KE2E_AUTH_TIMEOUT_MS ?? process.env.KE2E_SUPABASE_TIMEOUT_MS ?? 15_000);
+const require = createRequire(import.meta.url);
 
 async function authFetch(url: string, init: RequestInit): Promise<Response> {
   try {
@@ -40,6 +42,48 @@ function extractBearer(body: Record<string, unknown>): string | null {
     (body.session as Record<string, unknown> | undefined)?.accessToken,
   ];
   return candidates.find((value): value is string => typeof value === "string" && value.length > 0) ?? null;
+}
+
+async function withPg<T>(connectionString: string, fn: (client: any) => Promise<T>): Promise<T> {
+  const local = connectionString.includes("localhost") || connectionString.includes("127.0.0.1");
+  const { Client } = require("pg") as any;
+  const client = new Client({ connectionString, ssl: local ? false : true });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+async function deleteBetterAuthTestUser(env: Env, userId: string): Promise<void> {
+  if (!env.databaseUrl) {
+    throw new Error("Better Auth test user cleanup requires KE2E_DATABASE_URL");
+  }
+
+  await withPg(env.databaseUrl, async (client) => {
+    const { rows } = await client.query(
+      'SELECT email FROM better_auth."user" WHERE id = $1',
+      [userId],
+    );
+    const email = rows[0]?.email as string | undefined;
+    if (!email) return;
+    if (!email.endsWith(`@${env.testEmailDomain}`)) {
+      throw new Error(`Refusing to delete non-test Better Auth user ${userId} (${email})`);
+    }
+
+    await client.query("BEGIN");
+    try {
+      await client.query("DELETE FROM kortix.account_tokens WHERE user_id = $1", [userId]);
+      await client.query("DELETE FROM kortix.account_members WHERE user_id = $1", [userId]);
+      await client.query("DELETE FROM kortix.accounts WHERE account_id = $1", [userId]);
+      await client.query('DELETE FROM better_auth."user" WHERE id = $1', [userId]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    }
+  });
 }
 
 export async function passwordGrant(env: Env, email: string, password: string): Promise<string> {
@@ -116,7 +160,10 @@ export async function adminCreateUser(env: Env, email: string, password: string)
 }
 
 export async function adminDeleteUser(env: Env, userId: string): Promise<void> {
-  if (env.authProvider === "better_auth") return;
+  if (env.authProvider === "better_auth") {
+    await deleteBetterAuthTestUser(env, userId);
+    return;
+  }
   if (!env.supabaseServiceRoleKey || !env.supabaseAnonKey) return;
   const res = await authFetch(`${env.supabaseUrl}/auth/v1/admin/users/${userId}`, {
     method: "DELETE",

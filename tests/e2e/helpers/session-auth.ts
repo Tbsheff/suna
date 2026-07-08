@@ -1,9 +1,11 @@
 import { expect, type Page } from '@playwright/test';
+import { createRequire } from 'node:module';
 
 import { optionalEnvValue, requireEnvValue } from './env';
 import { json } from './http';
 
 type AuthProvider = 'better_auth' | 'supabase';
+const require = createRequire(import.meta.url);
 
 export interface AuthUser {
   id: string;
@@ -76,6 +78,54 @@ function cookieHeader(setCookie: string | null): string {
     .join('; ');
 }
 
+async function withPg<T>(connectionString: string, fn: (client: any) => Promise<T>): Promise<T> {
+  const local = connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+  const { Client } = require('pg') as any;
+  const client = new Client({ connectionString, ssl: local ? false : true });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+function isTestEmail(email: string): boolean {
+  return /@(example|kortix|ke2e\.kortix)\.test$/i.test(email);
+}
+
+async function deleteBetterAuthTestUser(userId: string, options: Omit<AuthOptions, 'password'>): Promise<void> {
+  const files = options.envFiles ?? ['apps/web/.env', 'apps/api/.env'];
+  const databaseUrl = pickEnv(['E2E_DATABASE_URL', 'DATABASE_URL'], files);
+  if (!databaseUrl) {
+    throw new Error('Better Auth test user cleanup requires E2E_DATABASE_URL or DATABASE_URL');
+  }
+
+  await withPg(databaseUrl, async (client) => {
+    const { rows } = await client.query(
+      'SELECT email FROM better_auth."user" WHERE id = $1',
+      [userId],
+    );
+    const email = rows[0]?.email as string | undefined;
+    if (!email) return;
+    if (!isTestEmail(email)) {
+      throw new Error(`Refusing to delete non-test Better Auth user ${userId} (${email})`);
+    }
+
+    await client.query('BEGIN');
+    try {
+      await client.query('DELETE FROM kortix.account_tokens WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM kortix.account_members WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM kortix.accounts WHERE account_id = $1', [userId]);
+      await client.query('DELETE FROM better_auth."user" WHERE id = $1', [userId]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
 function trustedAuthHeader(value: string, name: string): string {
   if (!/^[A-Za-z0-9._~+/=-]+$/.test(value)) {
     throw new Error(`${name} contains characters that are not valid in an auth header`);
@@ -122,7 +172,10 @@ export async function createAuthUser(email: string, options: AuthOptions): Promi
 }
 
 export async function deleteAuthUser(userId: string, options: Omit<AuthOptions, 'password'>): Promise<void> {
-  if (authProvider(options as AuthOptions) === 'better_auth') return;
+  if (authProvider(options as AuthOptions) === 'better_auth') {
+    await deleteBetterAuthTestUser(userId, options);
+    return;
+  }
 
   const serviceRoleKey = optionalEnvValue(
     'SUPABASE_SERVICE_ROLE_KEY',
