@@ -76,6 +76,8 @@ pnpm install
 ./bin/kortix hosts use cloud
 ```
 
-`self-host start` creates the config when needed and only asks for product
-integrations: Freestyle, GitHub, and Pipedream. Run `self-host configure` later
-to change those credentials.
+`self-host start` creates a Postgres + Better Auth config when needed. Fresh
+configs do not run Supabase Auth, PostgREST, or Kong; they start with sandbox
+providers disabled so auth/account setup can be smoke-tested without Daytona
+credentials. Run `self-host configure` later to enable Daytona, Freestyle,
+GitHub, and Pipedream.

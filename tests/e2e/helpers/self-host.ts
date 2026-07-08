@@ -35,7 +35,7 @@ export function runSelfHostedSql(sql: string): boolean {
       composeFile,
       'exec',
       '-T',
-      'supabase-db',
+      'postgres',
       'psql',
       '-v',
       'ON_ERROR_STOP=1',

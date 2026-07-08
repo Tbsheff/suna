@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { randomBytes, createHmac } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,17 @@ const DEFAULT_API_IMAGE_REPO = 'kortix/kortix-api';
 const DEFAULT_GATEWAY_IMAGE_REPO = 'kortix/kortix-gateway';
 const DEFAULT_SANDBOX_IMAGE_REPO = 'kortix/kortix-sandbox';
 const LOCAL_SOURCE_TAG = 'selfhost-local';
+const LEGACY_SUPABASE_ENV_KEYS = [
+  'SUPABASE_PUBLIC_URL',
+  'SUPABASE_PORT',
+  'SUPABASE_JWT_SECRET',
+  'SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'KORTIX_PUBLIC_SUPABASE_URL',
+  'KORTIX_PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_URL',
+  'SUPABASE_SERVER_URL',
+] as const;
 
 const HELP = `Usage: kortix self-host <subcommand> [options]
 
@@ -71,23 +82,34 @@ interface SelfHostEnv {
   KORTIX_VERSION: string;
   PUBLIC_URL: string;
   API_PUBLIC_URL: string;
-  SUPABASE_PUBLIC_URL: string;
   FRONTEND_PORT: string;
   API_PORT: string;
-  SUPABASE_PORT: string;
   POSTGRES_PORT: string;
   FRONTEND_IMAGE: string;
   API_IMAGE: string;
   GATEWAY_IMAGE: string;
   SANDBOX_IMAGE: string;
   KORTIX_LOCAL_IMAGES: string;
+  KORTIX_AUTH_PROVIDER: string;
+  KORTIX_AUTH_DEPLOYMENT_MODE: string;
+  KORTIX_PUBLIC_AUTH_PROVIDER: string;
+  KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE: string;
   KORTIX_PUBLIC_AUTH_METHODS: string;
+  BETTER_AUTH_URL: string;
+  BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_TRUSTED_ORIGINS: string;
+  BETTER_AUTH_COOKIE_DOMAIN: string;
+  BETTER_AUTH_COOKIE_SAME_SITE: string;
+  BETTER_AUTH_COOKIE_SECURE: string;
+  BETTER_AUTH_EXPOSED_HEADERS: string;
+  BETTER_AUTH_BEARER_ENABLED: string;
+  BETTER_AUTH_JWT_ENABLED: string;
+  BETTER_AUTH_USER_ID_FORMAT: string;
+  BETTER_AUTH_BROWSER_API_AUTH_MODE: string;
+  BETTER_AUTH_PREVIEW_CREDENTIAL_MODE: string;
   GATEWAY_INTERNAL_TOKEN: string;
   OPENROUTER_API_KEY: string;
   POSTGRES_PASSWORD: string;
-  SUPABASE_JWT_SECRET: string;
-  SUPABASE_ANON_KEY: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
   INTERNAL_SERVICE_KEY: string;
   API_KEY_SECRET: string;
   TUNNEL_SIGNING_SECRET: string;
@@ -215,8 +237,7 @@ async function selfHostInit(flags: GlobalFlags): Promise<number> {
   }
 
   writeEnv(flags.instance, env);
-  writeDbInit(flags.instance, env);
-  writeKongConfig(flags.instance);
+  writeDbInit(flags.instance);
   writeCompose(flags.instance);
   renderInitSummary(flags.instance, dir, env, existing !== null);
   return 0;
@@ -229,7 +250,6 @@ function renderInitSummary(instance: string, dir: string, env: SelfHostEnv, refr
   process.stdout.write(`  ${C.dim}config    ${C.reset}${dir}\n\n`);
   process.stdout.write(`  ${C.dim}Dashboard ${C.reset}${C.cyan}${env.PUBLIC_URL}${C.reset}\n`);
   process.stdout.write(`  ${C.dim}API       ${C.reset}${env.API_PUBLIC_URL}\n`);
-  process.stdout.write(`  ${C.dim}Supabase  ${C.reset}${env.SUPABASE_PUBLIC_URL}\n`);
   process.stdout.write(`  ${C.dim}Images    ${C.reset}${env.FRONTEND_IMAGE}, ${env.API_IMAGE}, ${env.SANDBOX_IMAGE}\n\n`);
   renderIntegrationSummary(env);
   process.stdout.write(`  ${C.dim}Start      ${C.reset}${C.cyan}kortix self-host start${instance === DEFAULT_INSTANCE ? '' : ` --instance ${instance}`}${C.reset}\n`);
@@ -254,8 +274,7 @@ async function selfHostStart(flags: GlobalFlags): Promise<number> {
   }
   const portChanges = await reconcilePorts(flags.instance, env);
   writeEnv(flags.instance, env);
-  writeDbInit(flags.instance, env);
-  writeKongConfig(flags.instance);
+  writeDbInit(flags.instance);
   writeCompose(flags.instance);
 
   process.stdout.write(`\n  ${C.bold}kortix self-host start${C.reset}\n`);
@@ -485,8 +504,7 @@ function selfHostEnv(args: string[], flags: GlobalFlags): number {
       env[pair.slice(0, idx)] = pair.slice(idx + 1);
     }
     writeEnv(flags.instance, env);
-    writeDbInit(flags.instance, env);
-    writeKongConfig(flags.instance);
+    writeDbInit(flags.instance);
     writeCompose(flags.instance);
     process.stdout.write(`${status.ok('Updated self-host environment')}\n`);
     return 0;
@@ -503,8 +521,7 @@ async function selfHostConfigure(flags: GlobalFlags): Promise<number> {
   }
   await configureIntegrations(env);
   writeEnv(flags.instance, env);
-  writeDbInit(flags.instance, env);
-  writeKongConfig(flags.instance);
+  writeDbInit(flags.instance);
   writeCompose(flags.instance);
   process.stdout.write(`${status.ok('Updated self-host integration config')}\n`);
   renderIntegrationSummary(env);
@@ -600,7 +617,9 @@ function freestyleConfigured(env: SelfHostEnv): boolean {
 }
 
 function sandboxProviders(env: SelfHostEnv): string[] {
-  return (env.ALLOWED_SANDBOX_PROVIDERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const value = (env.ALLOWED_SANDBOX_PROVIDERS || '').trim().toLowerCase();
+  if (['none', 'disabled', 'off', 'false'].includes(value)) return [];
+  return value.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
 /** A provider is "ready" if daytona has an API key. */
@@ -746,7 +765,6 @@ async function reconcilePorts(instance: string, env: SelfHostEnv): Promise<strin
   const changes: string[] = [];
   await ensurePort(env, 'FRONTEND_PORT', 'PUBLIC_URL', changes);
   await ensurePort(env, 'API_PORT', 'API_PUBLIC_URL', changes);
-  await ensurePort(env, 'SUPABASE_PORT', 'SUPABASE_PUBLIC_URL', changes);
   await ensurePort(env, 'POSTGRES_PORT', undefined, changes);
 
   if (changes.length > 0) {
@@ -757,8 +775,8 @@ async function reconcilePorts(instance: string, env: SelfHostEnv): Promise<strin
 
 async function ensurePort(
   env: SelfHostEnv,
-  portKey: 'FRONTEND_PORT' | 'API_PORT' | 'SUPABASE_PORT' | 'POSTGRES_PORT',
-  urlKey: 'PUBLIC_URL' | 'API_PUBLIC_URL' | 'SUPABASE_PUBLIC_URL' | undefined,
+  portKey: 'FRONTEND_PORT' | 'API_PORT' | 'POSTGRES_PORT',
+  urlKey: 'PUBLIC_URL' | 'API_PUBLIC_URL' | undefined,
   changes: string[],
 ): Promise<void> {
   const current = Number(env[portKey]);
@@ -832,34 +850,44 @@ function findFreePort(): Promise<number> {
 }
 
 function defaultEnv(flags: GlobalFlags): SelfHostEnv {
-  const jwtSecret = token(64);
   return {
     KORTIX_VERSION: flags.tag,
     PUBLIC_URL: DEFAULT_PUBLIC_URL,
     API_PUBLIC_URL: DEFAULT_API_URL,
-    SUPABASE_PUBLIC_URL: 'http://localhost:13740',
     FRONTEND_PORT: '13737',
     API_PORT: '13738',
-    SUPABASE_PORT: '13740',
     POSTGRES_PORT: '13741',
     FRONTEND_IMAGE: `${DEFAULT_FRONTEND_IMAGE_REPO}:${flags.tag}`,
     API_IMAGE: `${DEFAULT_API_IMAGE_REPO}:${flags.tag}`,
     GATEWAY_IMAGE: `${DEFAULT_GATEWAY_IMAGE_REPO}:${flags.tag}`,
     SANDBOX_IMAGE: `${DEFAULT_SANDBOX_IMAGE_REPO}:${flags.tag}`,
     KORTIX_LOCAL_IMAGES: 'false',
+    KORTIX_AUTH_PROVIDER: 'better_auth',
+    KORTIX_AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
+    KORTIX_PUBLIC_AUTH_PROVIDER: 'better_auth',
+    KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
     KORTIX_PUBLIC_AUTH_METHODS: 'password',
+    BETTER_AUTH_URL: DEFAULT_API_URL,
+    BETTER_AUTH_SECRET: token(48),
+    BETTER_AUTH_TRUSTED_ORIGINS: `${DEFAULT_PUBLIC_URL},${DEFAULT_API_URL}`,
+    BETTER_AUTH_COOKIE_DOMAIN: '',
+    BETTER_AUTH_COOKIE_SAME_SITE: 'lax',
+    BETTER_AUTH_COOKIE_SECURE: 'false',
+    BETTER_AUTH_EXPOSED_HEADERS: 'x-kortix-auth-token,x-kortix-auth-expires-at',
+    BETTER_AUTH_BEARER_ENABLED: 'true',
+    BETTER_AUTH_JWT_ENABLED: 'false',
+    BETTER_AUTH_USER_ID_FORMAT: 'uuid',
+    BETTER_AUTH_BROWSER_API_AUTH_MODE: 'cookie',
+    BETTER_AUTH_PREVIEW_CREDENTIAL_MODE: 'opaque_preview_session',
     GATEWAY_INTERNAL_TOKEN: token(32),
     OPENROUTER_API_KEY: '',
     POSTGRES_PASSWORD: token(32),
-    SUPABASE_JWT_SECRET: jwtSecret,
-    SUPABASE_ANON_KEY: supabaseJwt('anon', jwtSecret),
-    SUPABASE_SERVICE_ROLE_KEY: supabaseJwt('service_role', jwtSecret),
     INTERNAL_SERVICE_KEY: token(32),
     API_KEY_SECRET: token(32),
     TUNNEL_SIGNING_SECRET: token(32),
-    // Sandboxes run on a real provider, just like Kortix Cloud. Daytona is the
-    // self-host sandbox provider; `kortix self-host configure` collects the API key.
-    ALLOWED_SANDBOX_PROVIDERS: 'daytona',
+    // Fresh self-host can run auth/account smoke checks without sandbox
+    // credentials. `kortix self-host configure` switches this to Daytona.
+    ALLOWED_SANDBOX_PROVIDERS: 'none',
     DAYTONA_API_KEY: '',
     DAYTONA_SERVER_URL: 'https://app.daytona.io/api',
     DAYTONA_TARGET: 'us',
@@ -884,106 +912,48 @@ function defaultEnv(flags: GlobalFlags): SelfHostEnv {
   };
 }
 
+function prepareFreshSelfHostEnv(env: SelfHostEnv): void {
+  for (const key of LEGACY_SUPABASE_ENV_KEYS) {
+    delete env[key];
+  }
+
+  env.KORTIX_AUTH_PROVIDER = 'better_auth';
+  env.KORTIX_AUTH_DEPLOYMENT_MODE = 'fresh_self_host';
+  env.KORTIX_PUBLIC_AUTH_PROVIDER = 'better_auth';
+  env.KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE = 'fresh_self_host';
+  env.BETTER_AUTH_URL = env.API_PUBLIC_URL;
+  env.BETTER_AUTH_TRUSTED_ORIGINS = [env.PUBLIC_URL, env.API_PUBLIC_URL].filter(Boolean).join(',');
+  env.BETTER_AUTH_COOKIE_SAME_SITE ||= 'lax';
+  env.BETTER_AUTH_COOKIE_SECURE = String(env.PUBLIC_URL || '').startsWith('https://') ? 'true' : 'false';
+  env.BETTER_AUTH_EXPOSED_HEADERS ||= 'x-kortix-auth-token,x-kortix-auth-expires-at';
+  env.BETTER_AUTH_BEARER_ENABLED ||= 'true';
+  env.BETTER_AUTH_JWT_ENABLED ||= 'false';
+  env.BETTER_AUTH_USER_ID_FORMAT = 'uuid';
+  env.BETTER_AUTH_BROWSER_API_AUTH_MODE ||= 'cookie';
+  env.BETTER_AUTH_PREVIEW_CREDENTIAL_MODE ||= 'opaque_preview_session';
+  env.BETTER_AUTH_SECRET ||= token(48);
+  env.API_KEY_SECRET ||= token(32);
+  env.ALLOWED_SANDBOX_PROVIDERS ||= 'none';
+}
+
 function writeCompose(instance: string): void {
   const project = composeProject(instance);
   const text = `services:
-  supabase-db:
-    image: supabase/postgres:15.8.1.085
+  postgres:
+    image: postgres:16-alpine
     ports:
       - "127.0.0.1:\${POSTGRES_PORT}:5432"
     volumes:
-      - supabase-db-data:/var/lib/postgresql/data
-      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
-      - ./volumes/db/kortix.sql:/docker-entrypoint-initdb.d/init-scripts/99-kortix.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+      - ./volumes/db/kortix.sql:/docker-entrypoint-initdb.d/99-kortix.sql:ro
     environment:
-      POSTGRES_HOST: /var/run/postgresql
-      POSTGRES_PORT: "5432"
       POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
       POSTGRES_DB: postgres
-      JWT_SECRET: \${SUPABASE_JWT_SECRET}
-      JWT_EXP: "3600"
-    command:
-      - postgres
-      - -c
-      - config_file=/etc/postgresql/postgresql.conf
-      - -c
-      - log_min_messages=fatal
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -h localhost"]
       interval: 5s
       timeout: 3s
       retries: 20
-    restart: unless-stopped
-
-  supabase-auth:
-    image: supabase/gotrue:v2.186.0
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-    environment:
-      GOTRUE_API_HOST: 0.0.0.0
-      GOTRUE_API_PORT: "9999"
-      API_EXTERNAL_URL: \${SUPABASE_PUBLIC_URL}
-      GOTRUE_DB_DRIVER: postgres
-      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:\${POSTGRES_PASSWORD}@supabase-db:5432/postgres
-      GOTRUE_SITE_URL: \${PUBLIC_URL}
-      GOTRUE_URI_ALLOW_LIST: ""
-      GOTRUE_DISABLE_SIGNUP: "false"
-      GOTRUE_JWT_ADMIN_ROLES: service_role
-      GOTRUE_JWT_AUD: authenticated
-      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
-      GOTRUE_JWT_EXP: "3600"
-      GOTRUE_JWT_SECRET: \${SUPABASE_JWT_SECRET}
-      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
-      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
-      GOTRUE_MAILER_AUTOCONFIRM: "true"
-      GOTRUE_SMTP_ADMIN_EMAIL: admin@localhost
-      GOTRUE_SMTP_HOST: localhost
-      GOTRUE_SMTP_PORT: "587"
-      GOTRUE_SMTP_USER: unused
-      GOTRUE_SMTP_PASS: unused
-      GOTRUE_SMTP_SENDER_NAME: Kortix
-      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
-      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
-      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
-      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
-    restart: unless-stopped
-
-  supabase-rest:
-    image: postgrest/postgrest:v14.5
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-    environment:
-      PGRST_DB_URI: postgres://authenticator:\${POSTGRES_PASSWORD}@supabase-db:5432/postgres
-      PGRST_DB_SCHEMAS: public
-      PGRST_DB_ANON_ROLE: anon
-      PGRST_JWT_SECRET: \${SUPABASE_JWT_SECRET}
-      PGRST_DB_USE_LEGACY_GUCS: "false"
-      PGRST_APP_SETTINGS_JWT_SECRET: \${SUPABASE_JWT_SECRET}
-      PGRST_APP_SETTINGS_JWT_EXP: "3600"
-    command: ["postgrest"]
-    restart: unless-stopped
-
-  supabase-kong:
-    image: kong:2.8.1
-    ports:
-      - "127.0.0.1:\${SUPABASE_PORT}:8000"
-    volumes:
-      - ./kong.yml:/home/kong/temp.yml:ro
-    depends_on:
-      supabase-auth:
-        condition: service_started
-      supabase-rest:
-        condition: service_started
-    environment:
-      KONG_DATABASE: "off"
-      KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
-      KONG_DNS_ORDER: LAST,A,CNAME
-      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
-      SUPABASE_ANON_KEY: \${SUPABASE_ANON_KEY}
-      SUPABASE_SERVICE_KEY: \${SUPABASE_SERVICE_ROLE_KEY}
-    entrypoint: bash -c 'eval "echo \\"$$(cat ~/temp.yml)\\"" > ~/kong.yml && /docker-entrypoint.sh kong docker-start'
     restart: unless-stopped
 
   frontend:
@@ -993,22 +963,13 @@ function writeCompose(instance: string): void {
     extra_hosts:
       - "localhost:host-gateway"
     environment:
-      KORTIX_PUBLIC_SUPABASE_URL: \${SUPABASE_PUBLIC_URL}
-      KORTIX_PUBLIC_SUPABASE_ANON_KEY: \${SUPABASE_ANON_KEY}
       KORTIX_PUBLIC_BACKEND_URL: \${API_PUBLIC_URL}/v1
       KORTIX_PUBLIC_BILLING_ENABLED: "false"
       KORTIX_PUBLIC_APP_URL: \${PUBLIC_URL}
-      # Self-host has no real email transport, so magic-link sign-in can't work —
-      # password is the only functional method. (Override to "magic,password" if
-      # you wire up SMTP via GoTrue.)
+      KORTIX_PUBLIC_AUTH_PROVIDER: \${KORTIX_PUBLIC_AUTH_PROVIDER}
+      KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE: \${KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE}
       KORTIX_PUBLIC_AUTH_METHODS: \${KORTIX_PUBLIC_AUTH_METHODS}
-      SUPABASE_URL: \${SUPABASE_PUBLIC_URL}
-      SUPABASE_SERVER_URL: http://supabase-kong:8000
-      SUPABASE_ANON_KEY: \${SUPABASE_ANON_KEY}
       BACKEND_URL: \${API_PUBLIC_URL}/v1
-      # Localhost shares one cookie jar across every port, so running several
-      # self-host/dev stacks piles up Supabase auth cookies until the request
-      # header blows Node's 16KB default → HTTP 431 on first navigation. Raise it.
       NODE_OPTIONS: "--max-http-header-size=131072"
     depends_on:
       kortix-api:
@@ -1016,21 +977,19 @@ function writeCompose(instance: string): void {
     restart: unless-stopped
 
   # One-shot: provision the database schema before the API serves traffic.
-  # On a FRESH db this installs the non-kortix prerequisites (public credit
-  # RPCs, welcome webhook, storage buckets) then applies all migrations; on an
-  # already-provisioned db it is a no-op.
-  # Runs the migrator from the API image, which bundles migrations + runner.
+  # Fresh Better Auth self-host mode installs the no-GoTrue compatibility shims
+  # from packages/db/scripts/migrate.ts, then applies all migrations.
   kortix-migrate:
     image: \${API_IMAGE}
     user: "0:0"
-    command: ["bun", "/app/packages/db/scripts/migrate.ts", "bootstrap"]
+    command: ["bun", "/app/packages/db/scripts/migrate.ts", "up"]
+    env_file:
+      - .env
     environment:
-      DATABASE_URL: postgresql://postgres:\${POSTGRES_PASSWORD}@supabase-db:5432/postgres
+      DATABASE_URL: postgresql://postgres:\${POSTGRES_PASSWORD}@postgres:5432/postgres
     depends_on:
-      supabase-db:
+      postgres:
         condition: service_healthy
-      supabase-auth:
-        condition: service_started
     restart: "no"
 
   kortix-api:
@@ -1044,9 +1003,7 @@ function writeCompose(instance: string): void {
       - .env
     environment:
       PORT: "8008"
-      SUPABASE_URL: http://supabase-kong:8000
-      DATABASE_URL: postgresql://postgres:\${POSTGRES_PASSWORD}@supabase-db:5432/postgres
-      SUPABASE_SERVICE_ROLE_KEY: \${SUPABASE_SERVICE_ROLE_KEY}
+      DATABASE_URL: postgresql://postgres:\${POSTGRES_PASSWORD}@postgres:5432/postgres
       ALLOWED_SANDBOX_PROVIDERS: \${ALLOWED_SANDBOX_PROVIDERS}
       DAYTONA_API_KEY: \${DAYTONA_API_KEY}
       DAYTONA_SERVER_URL: \${DAYTONA_SERVER_URL}
@@ -1064,10 +1021,8 @@ function writeCompose(instance: string): void {
       GATEWAY_INTERNAL_TOKEN: \${GATEWAY_INTERNAL_TOKEN}
       OPENROUTER_API_KEY: \${OPENROUTER_API_KEY}
     depends_on:
-      supabase-db:
+      postgres:
         condition: service_healthy
-      supabase-kong:
-        condition: service_started
       kortix-migrate:
         condition: service_completed_successfully
     restart: unless-stopped
@@ -1086,150 +1041,22 @@ function writeCompose(instance: string): void {
     restart: unless-stopped
 
 volumes:
-  supabase-db-data:
+  postgres-data:
 `;
   writeFileSync(composePath(instance), text, 'utf8');
 }
 
-function writeDbInit(instance: string, env: SelfHostEnv): void {
+function writeDbInit(instance: string): void {
   const dbDir = join(instanceDir(instance), 'volumes', 'db');
   mkdirSync(dbDir, { recursive: true });
 
-  const roles = `-- Supabase roles required by GoTrue and PostgREST
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-    CREATE ROLE anon NOLOGIN NOINHERIT;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
-    CREATE ROLE authenticated NOLOGIN NOINHERIT;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
-    CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'supabase_auth_admin') THEN
-    CREATE ROLE supabase_auth_admin LOGIN NOINHERIT CREATEROLE CREATEDB;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'supabase_admin') THEN
-    CREATE ROLE supabase_admin LOGIN NOINHERIT CREATEROLE CREATEDB REPLICATION BYPASSRLS;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') THEN
-    CREATE ROLE authenticator LOGIN NOINHERIT;
-  END IF;
-END
-$$;
-
-GRANT anon TO authenticator;
-GRANT authenticated TO authenticator;
-GRANT service_role TO authenticator;
-GRANT supabase_auth_admin TO authenticator;
-GRANT supabase_admin TO postgres;
-
-CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION supabase_auth_admin;
-GRANT ALL ON SCHEMA auth TO supabase_auth_admin;
-GRANT USAGE ON SCHEMA auth TO postgres;
-ALTER ROLE supabase_auth_admin SET search_path = 'auth';
-
-ALTER ROLE supabase_auth_admin WITH PASSWORD '${sqlString(env.POSTGRES_PASSWORD)}';
-ALTER ROLE authenticator WITH PASSWORD '${sqlString(env.POSTGRES_PASSWORD)}';
-ALTER ROLE supabase_admin WITH PASSWORD '${sqlString(env.POSTGRES_PASSWORD)}';
-`;
-
-  const kortix = `-- Kortix bootstrap: extensions and schemas
-CREATE EXTENSION IF NOT EXISTS pg_cron;
-CREATE EXTENSION IF NOT EXISTS pg_net;
+  const kortix = `-- Kortix fresh self-host bootstrap.
+-- Keep this file Postgres-portable. App, Better Auth, and compatibility schemas
+-- are owned by packages/db/scripts/migrate.ts in better_auth_fresh_self_host mode.
 CREATE SCHEMA IF NOT EXISTS kortix;
 `;
 
-  writeFileSync(join(dbDir, 'roles.sql'), roles, 'utf8');
   writeFileSync(join(dbDir, 'kortix.sql'), kortix, 'utf8');
-}
-
-function writeKongConfig(instance: string): void {
-  const text = `_format_version: '2.1'
-_transform: true
-
-consumers:
-  - username: anon
-    keyauth_credentials:
-      - key: $SUPABASE_ANON_KEY
-  - username: service_role
-    keyauth_credentials:
-      - key: $SUPABASE_SERVICE_KEY
-
-acls:
-  - consumer: anon
-    group: anon
-  - consumer: service_role
-    group: admin
-
-services:
-  - name: auth-v1-open
-    url: http://supabase-auth:9999/verify
-    routes:
-      - name: auth-v1-open
-        strip_path: true
-        paths:
-          - /auth/v1/verify
-    plugins:
-      - name: cors
-  - name: auth-v1-open-callback
-    url: http://supabase-auth:9999/callback
-    routes:
-      - name: auth-v1-open-callback
-        strip_path: true
-        paths:
-          - /auth/v1/callback
-    plugins:
-      - name: cors
-  - name: auth-v1-open-authorize
-    url: http://supabase-auth:9999/authorize
-    routes:
-      - name: auth-v1-open-authorize
-        strip_path: true
-        paths:
-          - /auth/v1/authorize
-    plugins:
-      - name: cors
-  - name: auth-v1
-    url: http://supabase-auth:9999/
-    routes:
-      - name: auth-v1-all
-        strip_path: true
-        paths:
-          - /auth/v1/
-    plugins:
-      - name: cors
-      - name: key-auth
-        config:
-          hide_credentials: false
-      - name: acl
-        config:
-          hide_groups_header: true
-          allow:
-            - admin
-            - anon
-  - name: rest-v1
-    url: http://supabase-rest:3000/
-    routes:
-      - name: rest-v1-all
-        strip_path: true
-        paths:
-          - /rest/v1/
-    plugins:
-      - name: cors
-      - name: key-auth
-        config:
-          hide_credentials: true
-      - name: acl
-        config:
-          hide_groups_header: true
-          allow:
-            - admin
-            - anon
-`;
-  mkdirSync(instanceDir(instance), { recursive: true });
-  writeFileSync(join(instanceDir(instance), 'kong.yml'), text, 'utf8');
 }
 
 function loadEnv(instance: string): SelfHostEnv | null {
@@ -1252,6 +1079,7 @@ function loadEnvWithDefaults(flags: GlobalFlags): SelfHostEnv | null {
 }
 
 function writeEnv(instance: string, env: SelfHostEnv): void {
+  prepareFreshSelfHostEnv(env);
   mkdirSync(instanceDir(instance), { recursive: true });
   const lines = Object.entries(env)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -1303,21 +1131,6 @@ function composeProject(instance: string): string {
 
 function token(bytes: number): string {
   return randomBytes(bytes).toString('hex');
-}
-
-function supabaseJwt(role: string, secret: string): string {
-  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const payload = b64url(JSON.stringify({ role, iss: 'supabase', iat: 1641024000, exp: 2114380800 }));
-  const sig = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
-  return `${header}.${payload}.${sig}`;
-}
-
-function b64url(value: string): string {
-  return Buffer.from(value).toString('base64url');
-}
-
-function sqlString(value: string): string {
-  return value.replace(/'/g, "''");
 }
 
 function openInBrowser(url: string): void {

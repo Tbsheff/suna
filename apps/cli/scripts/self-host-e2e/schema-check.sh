@@ -2,8 +2,8 @@
 #
 # Fast self-host schema-bootstrap regression gate.
 #
-# Brings up ONLY the data plane (Postgres + Supabase Auth/REST/Kong + the
-# kortix-migrate one-shot + the API) and asserts that a FRESH database is fully
+# Brings up ONLY the auth data plane (Postgres + the kortix-migrate one-shot +
+# the API) and asserts that a FRESH database is fully
 # provisioned: the migrate one-shot installs the non-kortix prerequisites
 # and applies all migrations, the API serves, an owner can be
 # bootstrapped, and authenticated reads resolve an account.
@@ -26,6 +26,7 @@ API_IMAGE=${API_IMAGE:-kortix/kortix-api:selfhost-local}
 EMAIL=${EMAIL:-owner-$INSTANCE@kortix.local}
 PASSWORD=${PASSWORD:-kortix-schema-pass}
 CONFIG_DIR="$HOME/.config/kortix/self-host/$INSTANCE"
+COOKIE_JAR="$CONFIG_DIR/better-auth-cookies.txt"
 KEEP_ON_FAIL=${KEEP_ON_FAIL:-false}
 
 GREEN=$'\033[0;32m'; RED=$'\033[0;31m'; DIM=$'\033[2m'; BOLD=$'\033[1m'; RESET=$'\033[0m'
@@ -35,7 +36,7 @@ note() { printf "  ${DIM}%s${RESET}\n" "$1"; }
 die() { printf "  ${RED}✗${RESET} %s\n" "$1" >&2; exit 1; }
 
 compose() { docker compose --project-name "kortix-$INSTANCE" --env-file "$CONFIG_DIR/.env" -f "$CONFIG_DIR/docker-compose.yml" "$@"; }
-psqls() { compose exec -T supabase-db psql -v ON_ERROR_STOP=0 -tAU postgres -d postgres "$@" 2>&1; }
+psqls() { compose exec -T postgres psql -v ON_ERROR_STOP=0 -tAU postgres -d postgres "$@" 2>&1; }
 
 cleanup() {
   local rc=$?
@@ -48,10 +49,10 @@ cleanup() {
 trap cleanup EXIT
 
 section "Allocate Isolated Ports"
-read -r FRONTEND_PORT API_PORT SUPABASE_PORT POSTGRES_PORT <<<"$(python3 - <<'PY'
+read -r FRONTEND_PORT API_PORT POSTGRES_PORT <<<"$(python3 - <<'PY'
 import socket
 ports=[]
-for _ in range(4):
+for _ in range(3):
     s=socket.socket(); s.bind(("127.0.0.1",0)); ports.append(s.getsockname()[1])
 print(" ".join(map(str, ports)))
 PY
@@ -60,25 +61,19 @@ ok "instance $INSTANCE (api port $API_PORT)"
 
 section "CLI Self-host Setup"
 $CLI self-host init --instance "$INSTANCE" >/dev/null
-# Schema-only gate: this never provisions a sandbox. `self-host init` defaults
-# the provider to daytona, which makes env-validation require Daytona creds, so
-# supply dummy ones — they only need to be present for the API to boot; Daytona
-# is never actually called during a schema check (provider use is lazy).
+# Schema-only gate: this never provisions a sandbox. The auth-only config
+# disables sandbox providers so missing Daytona credentials are non-fatal.
 $CLI self-host env set --instance "$INSTANCE" \
   "API_PUBLIC_URL=http://localhost:$API_PORT" \
-  "SUPABASE_PUBLIC_URL=http://localhost:$SUPABASE_PORT" \
-  "API_PORT=$API_PORT" "SUPABASE_PORT=$SUPABASE_PORT" "POSTGRES_PORT=$POSTGRES_PORT" \
+  "API_PORT=$API_PORT" "POSTGRES_PORT=$POSTGRES_PORT" \
   "FRONTEND_PORT=$FRONTEND_PORT" \
-  "ALLOWED_SANDBOX_PROVIDERS=daytona" \
-  "DAYTONA_API_KEY=schema-check-dummy" \
-  "DAYTONA_SERVER_URL=https://daytona.invalid" \
-  "DAYTONA_TARGET=schema-check" \
+  "ALLOWED_SANDBOX_PROVIDERS=none" \
   "KORTIX_LOCAL_IMAGES=true" \
   "API_IMAGE=$API_IMAGE" >/dev/null
 ok "config initialized"
 
-section "Bring Up Data Plane (db, auth, rest, kong, migrate, api)"
-compose up -d supabase-db supabase-auth supabase-rest supabase-kong kortix-api
+section "Bring Up Auth Data Plane (postgres, migrate, api)"
+compose up -d postgres kortix-api
 ok "compose up"
 
 section "Schema Bootstrap (migrate one-shot)"
@@ -104,18 +99,28 @@ ok "API healthy"
 
 section "Bootstrap Owner + Authenticated Read"
 BODY=$(printf '{"email":"%s","password":"%s"}' "$EMAIL" "$PASSWORD")
+PRE=$(curl -fsS "http://localhost:$API_PORT/v1/setup/install-status")
+printf '%s' "$PRE" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("installed") is False else 1)' || die "expected install-status false before bootstrap: $PRE"
+ok "install-status reports uninstalled"
 BO=$(curl -fsS -X POST "http://localhost:$API_PORT/v1/setup/bootstrap-owner" -H 'content-type: application/json' -d "$BODY")
 printf '%s' "$BO" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("success") else 1)' || die "bootstrap-owner failed: $BO"
 ok "owner bootstrapped"
 
-source "$CONFIG_DIR/.env"
-TOK=$(curl -fsS -X POST "http://localhost:$SUPABASE_PORT/auth/v1/token?grant_type=password" \
-  -H "apikey: $SUPABASE_ANON_KEY" -H 'content-type: application/json' -d "$BODY")
-ACCESS=$(printf '%s' "$TOK" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_token",""))')
-[ -n "$ACCESS" ] || die "token exchange failed"
-ACC=$(curl -fsS -H "authorization: Bearer $ACCESS" "http://localhost:$API_PORT/v1/accounts")
+POST=$(curl -fsS "http://localhost:$API_PORT/v1/setup/install-status")
+printf '%s' "$POST" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("installed") is True else 1)' || die "expected install-status true after bootstrap: $POST"
+ok "install-status reports installed"
+
+SIGNIN=$(curl -fsS -c "$COOKIE_JAR" -b "$COOKIE_JAR" -X POST "http://localhost:$API_PORT/v1/auth/sign-in/email" \
+  -H 'content-type: application/json' -d "$BODY")
+printf '%s' "$SIGNIN" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("user",{}).get("id") else 1)' || die "Better Auth sign-in failed: $SIGNIN"
+ok "Better Auth sign-in works"
+
+ACC=$(curl -fsS -b "$COOKIE_JAR" "http://localhost:$API_PORT/v1/accounts")
 printf '%s' "$ACC" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d and d[0].get("account_id") else 1)' || die "GET /v1/accounts did not resolve an account: $ACC"
 ok "authenticated GET /v1/accounts resolves owner account"
+PROJ=$(curl -fsS -b "$COOKIE_JAR" "http://localhost:$API_PORT/v1/projects")
+printf '%s' "$PROJ" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null || die "GET /v1/projects failed: $PROJ"
+ok "authenticated GET /v1/projects works"
 
 section "Result"
 ok "self-host schema-bootstrap check passed"

@@ -21,11 +21,13 @@ SANDBOX_IMAGE=${SANDBOX_IMAGE:-}
 KORTIX_LOCAL_IMAGES=${KORTIX_LOCAL_IMAGES:-false}
 KEEP_ON_FAIL=${KEEP_ON_FAIL:-false}
 KEEP_ON_SUCCESS=${KEEP_ON_SUCCESS:-false}
+AUTH_ONLY=false
 EMAIL=${EMAIL:-owner-$INSTANCE@kortix.local}
 PASSWORD=${PASSWORD:-kortix-e2e-password}
 CONFIG_DIR="$HOME/.config/kortix/self-host/$INSTANCE"
 WORK_DIR="$SCRIPT_DIR/work/$INSTANCE"
 CLI_CONFIG_FILE="$WORK_DIR/config.json"
+COOKIE_JAR="$WORK_DIR/better-auth-cookies.txt"
 PROJECT_NAME="self-host-e2e-$INSTANCE"
 PROJECT_REPO_URL="https://example.com/$PROJECT_NAME.git"
 PROJECT_COMMIT="0000000000000000000000000000000000000000"
@@ -40,6 +42,13 @@ section() { printf "\n${BOLD}== %s ==${RESET}\n" "$1"; }
 ok() { printf "  ${GREEN}✓${RESET} %s\n" "$1"; }
 note() { printf "  ${DIM}%s${RESET}\n" "$1"; }
 die() { printf "  ${RED}✗${RESET} %s\n" "$1" >&2; exit 1; }
+
+for arg in "$@"; do
+  case "$arg" in
+    --auth-only) AUTH_ONLY=true ;;
+    *) die "unknown argument: $arg" ;;
+  esac
+done
 
 json_get() {
   python3 -c 'import json,sys; data=json.load(sys.stdin); cur=data
@@ -155,7 +164,7 @@ compose() {
 }
 
 psql_selfhost() {
-  compose exec -T supabase-db psql -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
+  compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
 }
 
 cleanup() {
@@ -184,11 +193,10 @@ cleanup() {
 trap cleanup EXIT
 
 section "Allocate Isolated Ports"
-read -r FRONTEND_PORT API_PORT SUPABASE_PORT POSTGRES_PORT <<<"$(free_ports 4)"
+read -r FRONTEND_PORT API_PORT POSTGRES_PORT <<<"$(free_ports 3)"
 SANDBOX_PORT_BASE=$(free_port_block)
 PUBLIC_URL="http://localhost:$FRONTEND_PORT"
 API_PUBLIC_URL="http://localhost:$API_PORT"
-SUPABASE_PUBLIC_URL="http://localhost:$SUPABASE_PORT"
 SANDBOX_HEALTH_URL="http://localhost:$SANDBOX_PORT_BASE/kortix/health"
 mkdir -p "$WORK_DIR"
 export KORTIX_CONFIG_FILE="$CLI_CONFIG_FILE"
@@ -196,7 +204,6 @@ ok "Work folder: $WORK_DIR"
 note "Instance: $INSTANCE"
 note "Dashboard: $PUBLIC_URL"
 note "API: $API_PUBLIC_URL"
-note "Supabase: $SUPABASE_PUBLIC_URL"
 note "Sandbox port base: $SANDBOX_PORT_BASE"
 
 section "CLI Self-host Setup"
@@ -204,17 +211,13 @@ $CLI self-host init --instance "$INSTANCE" --tag "$TAG" >/tmp/kortix-selfhost-in
 $CLI self-host env set --instance "$INSTANCE" \
   "PUBLIC_URL=$PUBLIC_URL" \
   "API_PUBLIC_URL=$API_PUBLIC_URL" \
-  "SUPABASE_PUBLIC_URL=$SUPABASE_PUBLIC_URL" \
   "FRONTEND_PORT=$FRONTEND_PORT" \
   "API_PORT=$API_PORT" \
-  "SUPABASE_PORT=$SUPABASE_PORT" \
   "POSTGRES_PORT=$POSTGRES_PORT" \
-  "ALLOWED_SANDBOX_PROVIDERS=daytona" \
+  "ALLOWED_SANDBOX_PROVIDERS=$([ "$AUTH_ONLY" = "true" ] && printf none || printf daytona)" \
   "KORTIX_LOCAL_IMAGES=$KORTIX_LOCAL_IMAGES" >/dev/null
-# Sandbox runtime is Daytona (the only sandbox provider after local_docker was
-# removed). NOTE: this self-host e2e therefore needs Daytona credentials in the
-# environment to provision a sandbox — it is no longer hermetic. If those aren't
-# available in CI, this golden path must be reworked or retired.
+# The full path uses Daytona to provision a sandbox. Auth-only mode keeps
+# ALLOWED_SANDBOX_PROVIDERS=none and exits before sandbox provisioning.
 if [ -n "$FRONTEND_IMAGE" ]; then
   $CLI self-host env set --instance "$INSTANCE" "FRONTEND_IMAGE=$FRONTEND_IMAGE" >/dev/null
 fi
@@ -248,35 +251,52 @@ wait_for_db_table "Kortix schema" "kortix.project_snapshot_builds" 180
 wait_for_db_table "Kortix accounts" "kortix.account_members" 60
 
 source "$CONFIG_DIR/.env"
-curl -fsS -H "apikey: $SUPABASE_ANON_KEY" "$SUPABASE_PUBLIC_URL/auth/v1/health" >/dev/null
-ok "Supabase auth healthy"
+[ "$KORTIX_AUTH_PROVIDER" = "better_auth" ] || die "expected KORTIX_AUTH_PROVIDER=better_auth"
+[ "$KORTIX_AUTH_DEPLOYMENT_MODE" = "fresh_self_host" ] || die "expected fresh self-host auth mode"
+if [ "$AUTH_ONLY" = "true" ]; then
+  [ "$ALLOWED_SANDBOX_PROVIDERS" = "none" ] || die "auth-only expected ALLOWED_SANDBOX_PROVIDERS=none"
+fi
+ok "Better Auth self-host env selected"
 
 section "Bootstrap Owner"
 BOOTSTRAP_BODY=$(printf '{"email":"%s","password":"%s"}' "$EMAIL" "$PASSWORD")
+INSTALL_BEFORE=$(curl -fsS "$API_PUBLIC_URL/v1/setup/install-status")
+[ "$(printf '%s' "$INSTALL_BEFORE" | json_get installed)" = "False" ] || die "expected install-status installed=false before bootstrap: $INSTALL_BEFORE"
+ok "install-status reports uninstalled before bootstrap"
+
 BOOTSTRAP_JSON=$(curl -fsS -X POST "$API_PUBLIC_URL/v1/setup/bootstrap-owner" \
   -H 'content-type: application/json' \
   -d "$BOOTSTRAP_BODY")
 [ "$(printf '%s' "$BOOTSTRAP_JSON" | json_get success)" = "True" ] || die "bootstrap owner failed: $BOOTSTRAP_JSON"
 ok "Owner bootstrapped: $EMAIL"
 
-TOKEN_JSON=$(curl -fsS -X POST "$SUPABASE_PUBLIC_URL/auth/v1/token?grant_type=password" \
-  -H "apikey: $SUPABASE_ANON_KEY" \
+INSTALL_AFTER=$(curl -fsS "$API_PUBLIC_URL/v1/setup/install-status")
+[ "$(printf '%s' "$INSTALL_AFTER" | json_get installed)" = "True" ] || die "expected install-status installed=true after bootstrap: $INSTALL_AFTER"
+ok "install-status reports installed after bootstrap"
+
+SIGNIN_JSON=$(curl -fsS -c "$COOKIE_JAR" -b "$COOKIE_JAR" -X POST "$API_PUBLIC_URL/v1/auth/sign-in/email" \
   -H 'content-type: application/json' \
   -d "$BOOTSTRAP_BODY")
-ACCESS_TOKEN=$(printf '%s' "$TOKEN_JSON" | json_get access_token)
-USER_ID=$(printf '%s' "$TOKEN_JSON" | json_get user.id)
-[ -n "$ACCESS_TOKEN" ] && [ -n "$USER_ID" ] || die "token exchange failed"
-ok "Supabase password token exchange works"
+USER_ID=$(printf '%s' "$SIGNIN_JSON" | json_get user.id)
+[ -n "$USER_ID" ] || die "Better Auth sign-in failed: $SIGNIN_JSON"
+ok "Better Auth password sign-in works"
 
 section "Authenticated API"
-ACCOUNTS_JSON=$(curl -fsS -H "authorization: Bearer $ACCESS_TOKEN" "$API_PUBLIC_URL/v1/accounts")
+ACCOUNTS_JSON=$(curl -fsS -b "$COOKIE_JAR" "$API_PUBLIC_URL/v1/accounts")
 ACCOUNT_ID=$(printf '%s' "$ACCOUNTS_JSON" | json_get 0.account_id)
 [ -n "$ACCOUNT_ID" ] || die "could not resolve account id"
 ok "GET /v1/accounts works: $ACCOUNT_ID"
 
-PROJECTS_JSON=$(curl -fsS -H "authorization: Bearer $ACCESS_TOKEN" "$API_PUBLIC_URL/v1/projects")
+PROJECTS_JSON=$(curl -fsS -b "$COOKIE_JAR" "$API_PUBLIC_URL/v1/projects")
 printf '%s' "$PROJECTS_JSON" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null
 ok "GET /v1/projects works"
+
+if [ "$AUTH_ONLY" = "true" ]; then
+  section "Result"
+  ok "Auth-only self-host e2e passed"
+  note "Instance $INSTANCE was stopped and removed by cleanup."
+  exit 0
+fi
 
 section "Seed Test Project"
 PROJECT_ID=$(python3 - <<'PY'
@@ -341,12 +361,12 @@ insert into kortix.project_snapshot_builds (
 SQL
 ok "Project and ready snapshot build log seeded: $PROJECT_ID"
 
-curl -fsS -H "authorization: Bearer $ACCESS_TOKEN" "$API_PUBLIC_URL/v1/projects/$PROJECT_ID/sessions" >/dev/null
+curl -fsS -b "$COOKIE_JAR" "$API_PUBLIC_URL/v1/projects/$PROJECT_ID/sessions" >/dev/null
 ok "Seeded project is visible to API"
 
 section "Create Session"
 SESSION_JSON=$(curl -fsS -X POST "$API_PUBLIC_URL/v1/projects/$PROJECT_ID/sessions" \
-  -H "authorization: Bearer $ACCESS_TOKEN" \
+  -b "$COOKIE_JAR" \
   -H 'content-type: application/json' \
   -d '{"provider":"daytona","base_ref":"main","name":"self-host e2e","branch_already_created":true}')
 SESSION_ID=$(printf '%s' "$SESSION_JSON" | json_get session_id)
