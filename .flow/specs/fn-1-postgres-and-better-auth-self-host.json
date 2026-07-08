@@ -1,7 +1,7 @@
 {
   "branch_name": "fn-postgres-better-auth-self-host",
-  "completion_review_status": "unknown",
-  "completion_reviewed_at": null,
+  "completion_review_status": "ship",
+  "completion_reviewed_at": "2026-07-08T21:25:03.083865Z",
   "created_at": "2026-07-08T14:03:56.350575Z",
   "default_impl": null,
   "default_review": null,
@@ -14,5 +14,5 @@
   "spec_path": ".flow/specs/fn-1-postgres-and-better-auth-self-host.md",
   "status": "open",
   "title": "Postgres and Better Auth self-host runtime",
-  "updated_at": "2026-07-08T14:58:45.774728Z"
+  "updated_at": "2026-07-08T21:25:03.083986Z"
 }
