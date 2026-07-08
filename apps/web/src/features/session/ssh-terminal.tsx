@@ -245,13 +245,14 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
   const reconnect = useCallback(() => {
     disconnect();
 
-    if (xtermRef.current && session?.access_token) {
+    const accessToken = session?.access_token;
+    if (xtermRef.current && accessToken) {
       xtermRef.current.clear();
       xtermRef.current.writeln('\x1b[33mReconnecting...\x1b[0m');
 
       setTimeout(() => {
         if (xtermRef.current) {
-          connectWebSocket(session.access_token, xtermRef.current);
+          connectWebSocket(accessToken, xtermRef.current);
         }
       }, 300);
     }

@@ -1,7 +1,7 @@
 /**
  * Shared auth token helpers.
  *
- * Provides Supabase JWT authentication for all requests.
+ * Provides the browser auth seam for API/runtime requests.
  *
  * `getAuthToken()` is the unified getter: returns the Supabase JWT.
  * Use it anywhere you need to authenticate against the sandbox proxy.
@@ -20,8 +20,8 @@
  * refreshes from Supabase.
  */
 
-import { createClient } from "@/lib/supabase/client";
-
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
+import { getEnv } from '@/lib/env-config';
 
 /** Max retries for token acquisition (getSession + refreshSession fallback) */
 const TOKEN_MAX_RETRIES = 2;
@@ -42,7 +42,15 @@ let bootstrapToken: string | null = null;
 let inflight: Promise<string | null> | null = null;
 
 function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isBetterAuthCookieMode(): boolean {
+  try {
+    return isFreshSelfHostBetterAuth(getEnv());
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -52,56 +60,60 @@ function sleep(ms: number): Promise<void> {
  * Slow path: deduplicates concurrent calls into a single auth roundtrip.
  */
 export async function getSupabaseAccessToken(): Promise<string | null> {
-	// Installer/bootstrap flow: server actions may set auth cookies without a
-	// client-side Supabase session yet. Use an injected token until the client
-	// session hydrates.
-	if (bootstrapToken) {
-		return bootstrapToken;
-	}
+  // Installer/bootstrap flow: server actions may set auth cookies without a
+  // client-side Supabase session yet. Use an injected token until the client
+  // session hydrates.
+  if (bootstrapToken) {
+    return bootstrapToken;
+  }
 
-	// Fast path: return cached token if still fresh
-	if (cachedToken && Date.now() - cachedAt < TOKEN_CACHE_TTL) {
-		return cachedToken;
-	}
+  if (isBetterAuthCookieMode()) {
+    return null;
+  }
 
-	// Deduplicate: if another call is already fetching, piggyback on it
-	if (inflight) return inflight;
+  // Fast path: return cached token if still fresh
+  if (cachedToken && Date.now() - cachedAt < TOKEN_CACHE_TTL) {
+    return cachedToken;
+  }
 
-	inflight = fetchToken();
-	try {
-		const token = await inflight;
-		cachedToken = token;
-		cachedAt = Date.now();
-		return token;
-	} finally {
-		inflight = null;
-	}
+  // Deduplicate: if another call is already fetching, piggyback on it
+  if (inflight) return inflight;
+
+  inflight = fetchToken();
+  try {
+    const token = await inflight;
+    cachedToken = token;
+    cachedAt = Date.now();
+    return token;
+  } finally {
+    inflight = null;
+  }
 }
 
 /**
  * Retry token acquisition for initial auth hydration / stale cache recovery.
  */
 export async function getSupabaseAccessTokenWithRetry(options?: {
-	attempts?: number;
-	baseDelayMs?: number;
-	invalidateBetweenAttempts?: boolean;
+  attempts?: number;
+  baseDelayMs?: number;
+  invalidateBetweenAttempts?: boolean;
 }): Promise<string | null> {
-	const {
-		attempts = TOKEN_HYDRATION_RETRIES,
-		baseDelayMs = TOKEN_HYDRATION_BASE_DELAY,
-		invalidateBetweenAttempts = true,
-	} = options ?? {};
+  const {
+    attempts = TOKEN_HYDRATION_RETRIES,
+    baseDelayMs = TOKEN_HYDRATION_BASE_DELAY,
+    invalidateBetweenAttempts = true,
+  } = options ?? {};
 
-	let token = await getSupabaseAccessToken();
-	for (let attempt = 0; !token && attempt < attempts; attempt++) {
-		await sleep(baseDelayMs * 2 ** attempt);
-		if (invalidateBetweenAttempts) {
-			invalidateTokenCache();
-		}
-		token = await getSupabaseAccessToken();
-	}
+  let token = await getSupabaseAccessToken();
+  for (let attempt = 0; !token && attempt < attempts; attempt++) {
+    await sleep(baseDelayMs * 2 ** attempt);
+    if (invalidateBetweenAttempts) {
+      invalidateTokenCache();
+    }
+    token = await getSupabaseAccessToken();
+  }
 
-	return token;
+  return token;
 }
 
 /**
@@ -109,15 +121,15 @@ export async function getSupabaseAccessTokenWithRetry(options?: {
  * The next getSupabaseAccessToken() call will fetch fresh.
  */
 export function invalidateTokenCache(): void {
-	setCachedAuthToken(null);
+  setCachedAuthToken(null);
 }
 
 /**
  * Sync the resolved auth token cache without affecting bootstrap mode.
  */
 export function setCachedAuthToken(token: string | null): void {
-	cachedToken = token;
-	cachedAt = token ? Date.now() : 0;
+  cachedToken = token;
+  cachedAt = token ? Date.now() : 0;
 }
 
 /**
@@ -125,10 +137,10 @@ export function setCachedAuthToken(token: string | null): void {
  * before the browser Supabase client has established local session state.
  */
 export function setBootstrapAuthToken(token: string | null): void {
-	bootstrapToken = token;
-	if (token) {
-		setCachedAuthToken(token);
-	}
+  bootstrapToken = token;
+  if (token) {
+    setCachedAuthToken(token);
+  }
 }
 
 /**
@@ -137,57 +149,56 @@ export function setBootstrapAuthToken(token: string | null): void {
  * the server be the judge rather than discard a token we simply can't read.
  */
 function isJwtExpired(token: string, skewSeconds = 30): boolean {
-	try {
-		const payload = token.split('.')[1];
-		if (!payload) return false;
-		const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
-		if (typeof json.exp !== 'number') return false;
-		return Date.now() / 1000 >= json.exp - skewSeconds;
-	} catch {
-		return false;
-	}
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return false;
+    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    if (typeof json.exp !== 'number') return false;
+    return Date.now() / 1000 >= json.exp - skewSeconds;
+  } catch {
+    return false;
+  }
 }
 
 /** Internal: actually fetch the token from Supabase with retries. */
 async function fetchToken(): Promise<string | null> {
-	const supabase = createClient();
+  const { createClient } = await import('@/lib/supabase/client');
+  const supabase = createClient();
 
-	for (let attempt = 0; attempt <= TOKEN_MAX_RETRIES; attempt++) {
-		try {
-			const {
-				data: { session },
-			} = await supabase.auth.getSession();
+  for (let attempt = 0; attempt <= TOKEN_MAX_RETRIES; attempt++) {
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
-			// A present, non-expired token is good to use directly.
-			if (session?.access_token && !isJwtExpired(session.access_token)) {
-				return session.access_token;
-			}
+      // A present, non-expired token is good to use directly.
+      if (session?.access_token && !isJwtExpired(session.access_token)) {
+        return session.access_token;
+      }
 
-			// getSession() returns the STORED session even when its access_token
-			// has already expired — it does not refresh here. Handing that dead
-			// token to a caller produces a 401; on surfaces with no 401-recovery
-			// (e.g. the PTY WebSocket) that becomes an endless 1006 reconnect loop.
-			// So an expired-but-present session must be refreshed explicitly — the
-			// old code only refreshed when the session was entirely null.
-			if (attempt <= 1) {
-				const {
-					data: { session: refreshed },
-				} = await supabase.auth.refreshSession();
-				if (refreshed?.access_token) return refreshed.access_token;
-			}
-		} catch {
-			// Network error or Supabase internal failure — retry after delay
-		}
+      // getSession() returns the STORED session even when its access_token
+      // has already expired — it does not refresh here. Handing that dead
+      // token to a caller produces a 401; on surfaces with no 401-recovery
+      // (e.g. the PTY WebSocket) that becomes an endless 1006 reconnect loop.
+      // So an expired-but-present session must be refreshed explicitly — the
+      // old code only refreshed when the session was entirely null.
+      if (attempt <= 1) {
+        const {
+          data: { session: refreshed },
+        } = await supabase.auth.refreshSession();
+        if (refreshed?.access_token) return refreshed.access_token;
+      }
+    } catch {
+      // Network error or Supabase internal failure — retry after delay
+    }
 
-		// Don't delay after the last attempt
-		if (attempt < TOKEN_MAX_RETRIES) {
-			await new Promise((r) =>
-				setTimeout(r, TOKEN_RETRY_BASE_DELAY * 2 ** attempt),
-			);
-		}
-	}
+    // Don't delay after the last attempt
+    if (attempt < TOKEN_MAX_RETRIES) {
+      await new Promise((r) => setTimeout(r, TOKEN_RETRY_BASE_DELAY * 2 ** attempt));
+    }
+  }
 
-	return null;
+  return null;
 }
 
 /**
@@ -201,11 +212,11 @@ export async function getAuthToken(): Promise<string | null> {
 }
 
 export async function getAuthTokenWithRetry(options?: {
-	attempts?: number;
-	baseDelayMs?: number;
-	invalidateBetweenAttempts?: boolean;
+  attempts?: number;
+  baseDelayMs?: number;
+  invalidateBetweenAttempts?: boolean;
 }): Promise<string | null> {
-	return getSupabaseAccessTokenWithRetry(options);
+  return getSupabaseAccessTokenWithRetry(options);
 }
 
 // ── Shared auth-injecting fetch ──
@@ -222,6 +233,7 @@ function fetchWithAuth(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   headers: Headers,
+  credentials?: RequestCredentials,
 ): Promise<Response> {
   if (input instanceof Request) {
     // Clone the Request with our auth headers baked in.
@@ -229,10 +241,11 @@ function fetchWithAuth(
     // not relying on fetch's init-merge behavior.
     const authedRequest = new Request(input, {
       headers,
+      ...(credentials ? { credentials } : {}),
     });
     return fetch(authedRequest);
   }
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, ...(credentials ? { credentials } : {}) });
 }
 
 /**
@@ -243,9 +256,7 @@ function buildAuthHeaders(
   init?: RequestInit,
   token?: string | null,
 ): Headers {
-  const headers = new Headers(
-    input instanceof Request ? input.headers : undefined,
-  );
+  const headers = new Headers(input instanceof Request ? input.headers : undefined);
   if (init?.headers) {
     new Headers(init.headers).forEach((value, key) => {
       headers.set(key, value);
@@ -279,13 +290,14 @@ export async function authenticatedFetch(
   },
 ): Promise<Response> {
   const { retryOnAuthError = true } = options ?? {};
+  const cookieMode = isBetterAuthCookieMode();
 
   const token = await getAuthTokenWithRetry();
 
   // Still no token — return a synthetic 401 response instead of sending a
   // naked request. Safe for all callers including the OpenCode SDK which
   // expects fetch() semantics (returns Response, never throws).
-  if (!token) {
+  if (!token && !cookieMode) {
     return new Response(JSON.stringify({ error: 'Not authenticated' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -293,6 +305,7 @@ export async function authenticatedFetch(
   }
 
   const headers = buildAuthHeaders(input, init, token);
+  const credentials = cookieMode ? 'include' : undefined;
 
   // When the OpenCode SDK passes a Request object (single arg, no init),
   // we must construct a new Request with the auth headers baked in.
@@ -300,7 +313,7 @@ export async function authenticatedFetch(
   // in production builds — Next.js's patched fetch and certain browser
   // implementations don't properly merge init.headers onto an existing
   // Request, causing the Authorization header to be silently dropped.
-  const response = await fetchWithAuth(input, init, headers);
+  const response = await fetchWithAuth(input, init, headers, credentials);
 
   if (response.status === 401) {
     // The cached token is stale. Retry once with fresh token.
@@ -309,7 +322,7 @@ export async function authenticatedFetch(
       const newToken = await getAuthTokenWithRetry({ attempts: 2, baseDelayMs: 200 });
       if (newToken && newToken !== token) {
         const retryHeaders = buildAuthHeaders(input, init, newToken);
-        return fetchWithAuth(input, init, retryHeaders);
+        return fetchWithAuth(input, init, retryHeaders, credentials);
       }
     }
   }

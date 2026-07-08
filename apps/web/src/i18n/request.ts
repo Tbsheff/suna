@@ -1,6 +1,6 @@
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
 import { getServerPublicEnv } from '@/lib/public-env-server';
 import { KORTIX_SUPABASE_AUTH_COOKIE } from '@/lib/supabase/constants';
-import { createServerClient } from '@supabase/ssr';
 import { getRequestConfig } from 'next-intl/server';
 import { cookies, headers } from 'next/headers';
 import { defaultLocale, type Locale } from './config';
@@ -15,6 +15,10 @@ export default getRequestConfig(async ({ requestLocale }) => {
   // This is the only persisted source that can switch the app away from English.
   try {
     const runtimeEnv = getServerPublicEnv();
+    if (isFreshSelfHostBetterAuth(runtimeEnv)) {
+      throw new Error('Better Auth locale profile lookup is not wired yet');
+    }
+    const { createServerClient } = await import('@supabase/ssr');
     const supabase = createServerClient(
       process.env.SUPABASE_SERVER_URL || process.env.SUPABASE_URL || runtimeEnv.SUPABASE_URL,
       process.env.SUPABASE_ANON_KEY || runtimeEnv.SUPABASE_ANON_KEY,

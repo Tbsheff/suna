@@ -1,8 +1,13 @@
-import { platformConfig } from './config';
-import { getSupabaseAccessTokenWithRetry } from './auth';
-import { ApiError, AuthError, parseBillingError, RequestTooLargeError } from './api/errors';
+import { platformConfig } from "./config";
+import { getSupabaseAccessTokenWithRetry } from "./auth";
+import {
+  ApiError,
+  AuthError,
+  parseBillingError,
+  RequestTooLargeError,
+} from "./api/errors";
 
-const getApiUrl = () => platformConfig().backendUrl || '';
+const getApiUrl = () => platformConfig().backendUrl || "";
 
 // Ported from web's error-handler. User-facing error handling is routed
 // through platformConfig().onError?.() instead of web's handleApiError.
@@ -18,7 +23,7 @@ export {
   formatBillingErrorForUI,
   type ApiErrorFields,
   type BillingErrorUI,
-} from './api/errors';
+} from "./api/errors";
 
 export interface ErrorContext {
   operation?: string;
@@ -56,7 +61,7 @@ export function isAdminBypassEnabled(): boolean {
 
 async function makeRequest<T = any>(
   url: string,
-  options: RequestInit & ApiClientOptions = {}
+  options: RequestInit & ApiClientOptions = {},
 ): Promise<ApiResponse<T>> {
   const {
     showErrors = true,
@@ -82,6 +87,8 @@ async function makeRequest<T = any>(
       }
     }, timeout);
 
+    const authMode = platformConfig().browserAuthMode ?? "bearer";
+    const cookieAuth = authMode === "cookie";
     const token = await getSupabaseAccessTokenWithRetry();
 
     // Don't set Content-Type for FormData - browser will set it automatically with boundary
@@ -89,19 +96,19 @@ async function makeRequest<T = any>(
     const headers: Record<string, string> = {};
 
     if (!isFormData) {
-      headers['Content-Type'] = 'application/json';
+      headers["Content-Type"] = "application/json";
     }
 
     // Merge with any headers from fetchOptions
     Object.assign(headers, fetchOptions.headers as Record<string, string>);
 
     if (adminBypassEnabled) {
-      headers['x-kortix-admin-bypass'] = '1';
+      headers["x-kortix-admin-bypass"] = "1";
     }
 
     if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    } else {
+      headers["Authorization"] = `Bearer ${token}`;
+    } else if (!cookieAuth) {
       // No session yet — Supabase hasn't hydrated from cookies.
       // Return a silent failure instead of sending a naked request that will 401.
       // Callers gated by `enabled: !!user` should prevent this path, but this
@@ -119,10 +126,10 @@ async function makeRequest<T = any>(
       ...fetchOptions,
       headers,
       signal: controller.signal,
-      // API auth is bearer-token based. Don't send browser cookies to the
-      // same-origin /v1 proxy; large localhost cookie jars can trip HTTP 431
-      // before the request reaches the API.
-      credentials: fetchOptions.credentials ?? 'omit',
+      // Legacy Supabase browser auth is bearer-token based and omits cookies.
+      // Fresh Better Auth self-host is cookie-first and opts in explicitly.
+      credentials:
+        fetchOptions.credentials ?? (cookieAuth ? "include" : "omit"),
     });
 
     if (timeoutId) {
@@ -138,16 +145,15 @@ async function makeRequest<T = any>(
         errorData = await response.json();
         if (errorData.message) {
           errorMessage = errorData.message;
-        } else if (errorData.error && typeof errorData.error === 'string') {
+        } else if (errorData.error && typeof errorData.error === "string") {
           errorMessage = errorData.error;
-        } else if (typeof errorData.detail === 'string') {
+        } else if (typeof errorData.detail === "string") {
           // FastAPI returns {"detail": "error message"}
           errorMessage = errorData.detail;
         } else if (errorData.detail?.message) {
           errorMessage = errorData.detail.message;
         }
-      } catch {
-      }
+      } catch {}
 
       let error: ApiError | Error = new ApiError(errorMessage, {
         status: response.status,
@@ -155,7 +161,11 @@ async function makeRequest<T = any>(
         details: errorData || undefined,
         data: errorData,
         detail: errorData?.detail,
-        code: errorData?.code || errorData?.error_code || errorData?.detail?.error_code || response.status.toString()
+        code:
+          errorData?.code ||
+          errorData?.error_code ||
+          errorData?.detail?.error_code ||
+          response.status.toString(),
       });
 
       if (response.status === 402) {
@@ -166,8 +176,9 @@ async function makeRequest<T = any>(
       // This typically happens when uploading many files at once
       if (response.status === 431) {
         error = new RequestTooLargeError(431, {
-          message: 'Request is too large to process',
-          suggestion: 'Try uploading files one at a time, or reduce the number of files attached to your message.',
+          message: "Request is too large to process",
+          suggestion:
+            "Try uploading files one at a time, or reduce the number of files attached to your message.",
         });
       }
 
@@ -182,21 +193,20 @@ async function makeRequest<T = any>(
     }
 
     let data: T;
-    const contentType = response.headers.get('content-type');
+    const contentType = response.headers.get("content-type");
 
-    if (contentType?.includes('application/json')) {
+    if (contentType?.includes("application/json")) {
       data = await response.json();
-    } else if (contentType?.includes('text/')) {
-      data = await response.text() as T;
+    } else if (contentType?.includes("text/")) {
+      data = (await response.text()) as T;
     } else {
-      data = await response.blob() as T;
+      data = (await response.blob()) as T;
     }
 
     return {
       data,
       success: true,
     };
-
   } catch (error: any) {
     // Always clear timeout on error
     if (timeoutId) {
@@ -205,9 +215,10 @@ async function makeRequest<T = any>(
     }
 
     // Check if this is an abort error (timeout or manual abort)
-    const isAbortError = error?.name === 'AbortError' ||
-                         error?.name === 'AbortSignal' ||
-                         (error instanceof Error && error.message.includes('aborted'));
+    const isAbortError =
+      error?.name === "AbortError" ||
+      error?.name === "AbortSignal" ||
+      (error instanceof Error && error.message.includes("aborted"));
 
     // If it was aborted, mark it so we don't try to abort again
     if (isAbortError) {
@@ -223,20 +234,26 @@ async function makeRequest<T = any>(
       // "Request timeout" toasts/Sentry events. Swallow it silently.
       if (!didTimeout) {
         return {
-          error: new ApiError('Request aborted', { name: 'AbortError', code: 'ABORTED' }),
+          error: new ApiError("Request aborted", {
+            name: "AbortError",
+            code: "ABORTED",
+          }),
           success: false,
         };
       }
 
       // Genuine timeout — our timer fired. Attach the endpoint so it's clear
       // *what* timed out (the previous error carried no URL).
-      const endpoint = url.replace(getApiUrl(), '') || url;
-      apiError = new ApiError(`Request timed out after ${Math.round(timeout / 1000)}s: ${endpoint}`, {
-        code: 'TIMEOUT',
-        url,
-        endpoint,
-        timeout,
-      });
+      const endpoint = url.replace(getApiUrl(), "") || url;
+      apiError = new ApiError(
+        `Request timed out after ${Math.round(timeout / 1000)}s: ${endpoint}`,
+        {
+          code: "TIMEOUT",
+          url,
+          endpoint,
+          timeout,
+        },
+      );
 
       // Only show timeout errors if showErrors is true
       // This prevents spam from multiple concurrent timeouts or React Query cancellations
@@ -245,7 +262,7 @@ async function makeRequest<T = any>(
       }
     } else if (error instanceof Error) {
       apiError = new ApiError(error.message, {
-        name: error.name || 'ApiError',
+        name: error.name || "ApiError",
         stack: error.stack,
       });
 
@@ -270,16 +287,19 @@ async function makeRequest<T = any>(
 export const supabaseClient = {
   async execute<T = any>(
     queryFn: () => Promise<{ data: T | null; error: any }>,
-    errorContext?: ErrorContext
+    errorContext?: ErrorContext,
   ): Promise<ApiResponse<T>> {
     try {
       const { data, error } = await queryFn();
 
       if (error) {
-        const apiError: ApiError = new ApiError(error.message || 'Database error', {
-          code: error.code,
-          details: error,
-        });
+        const apiError: ApiError = new ApiError(
+          error.message || "Database error",
+          {
+            code: error.code,
+            details: error,
+          },
+        );
 
         platformConfig().onError?.(apiError, errorContext);
 
@@ -294,9 +314,13 @@ export const supabaseClient = {
         success: true,
       };
     } catch (error: any) {
-      const apiError: ApiError = error instanceof Error
-        ? new ApiError(error.message, { name: error.name || 'ApiError', stack: error.stack })
-        : new ApiError(String(error));
+      const apiError: ApiError =
+        error instanceof Error
+          ? new ApiError(error.message, {
+              name: error.name || "ApiError",
+              stack: error.stack,
+            })
+          : new ApiError(String(error));
 
       platformConfig().onError?.(apiError, errorContext);
 
@@ -309,54 +333,83 @@ export const supabaseClient = {
 };
 
 export const backendApi = {
-  get: <T = any>(endpoint: string, options?: Omit<RequestInit & ApiClientOptions, 'method' | 'body'>) =>
-    makeRequest<T>(`${getApiUrl()}${endpoint}`, { ...options, method: 'GET' }),
+  get: <T = any>(
+    endpoint: string,
+    options?: Omit<RequestInit & ApiClientOptions, "method" | "body">,
+  ) =>
+    makeRequest<T>(`${getApiUrl()}${endpoint}`, { ...options, method: "GET" }),
 
-  post: <T = any>(endpoint: string, data?: any, options?: Omit<RequestInit & ApiClientOptions, 'method'>) =>
+  post: <T = any>(
+    endpoint: string,
+    data?: any,
+    options?: Omit<RequestInit & ApiClientOptions, "method">,
+  ) =>
     makeRequest<T>(`${getApiUrl()}${endpoint}`, {
       ...options,
-      method: 'POST',
+      method: "POST",
       body: data ? JSON.stringify(data) : undefined,
     }),
 
-  put: <T = any>(endpoint: string, data?: any, options?: Omit<RequestInit & ApiClientOptions, 'method'>) =>
+  put: <T = any>(
+    endpoint: string,
+    data?: any,
+    options?: Omit<RequestInit & ApiClientOptions, "method">,
+  ) =>
     makeRequest<T>(`${getApiUrl()}${endpoint}`, {
       ...options,
-      method: 'PUT',
+      method: "PUT",
       body: data ? JSON.stringify(data) : undefined,
     }),
 
-  patch: <T = any>(endpoint: string, data?: any, options?: Omit<RequestInit & ApiClientOptions, 'method'>) =>
+  patch: <T = any>(
+    endpoint: string,
+    data?: any,
+    options?: Omit<RequestInit & ApiClientOptions, "method">,
+  ) =>
     makeRequest<T>(`${getApiUrl()}${endpoint}`, {
       ...options,
-      method: 'PATCH',
+      method: "PATCH",
       body: data ? JSON.stringify(data) : undefined,
     }),
 
-  delete: <T = any>(endpoint: string, options?: Omit<RequestInit & ApiClientOptions, 'method' | 'body'>) =>
-    makeRequest<T>(`${getApiUrl()}${endpoint}`, { ...options, method: 'DELETE' }),
+  delete: <T = any>(
+    endpoint: string,
+    options?: Omit<RequestInit & ApiClientOptions, "method" | "body">,
+  ) =>
+    makeRequest<T>(`${getApiUrl()}${endpoint}`, {
+      ...options,
+      method: "DELETE",
+    }),
 
-  upload: <T = any>(endpoint: string, formData: FormData, options?: Omit<RequestInit & ApiClientOptions, 'method' | 'body'>) => {
+  upload: <T = any>(
+    endpoint: string,
+    formData: FormData,
+    options?: Omit<RequestInit & ApiClientOptions, "method" | "body">,
+  ) => {
     const { headers, ...restOptions } = options || {};
-    const uploadHeaders = { ...headers as Record<string, string> };
-    delete uploadHeaders['Content-Type'];
+    const uploadHeaders = { ...(headers as Record<string, string>) };
+    delete uploadHeaders["Content-Type"];
 
     return makeRequest<T>(`${getApiUrl()}${endpoint}`, {
       ...restOptions,
-      method: 'POST',
+      method: "POST",
       body: formData,
       headers: uploadHeaders,
     });
   },
 
-  uploadPut: <T = any>(endpoint: string, formData: FormData, options?: Omit<RequestInit & ApiClientOptions, 'method' | 'body'>) => {
+  uploadPut: <T = any>(
+    endpoint: string,
+    formData: FormData,
+    options?: Omit<RequestInit & ApiClientOptions, "method" | "body">,
+  ) => {
     const { headers, ...restOptions } = options || {};
-    const uploadHeaders = { ...headers as Record<string, string> };
-    delete uploadHeaders['Content-Type'];
+    const uploadHeaders = { ...(headers as Record<string, string>) };
+    delete uploadHeaders["Content-Type"];
 
     return makeRequest<T>(`${getApiUrl()}${endpoint}`, {
       ...restOptions,
-      method: 'PUT',
+      method: "PUT",
       body: formData,
       headers: uploadHeaders,
     });

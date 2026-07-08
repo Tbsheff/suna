@@ -25,20 +25,20 @@
  */
 
 import {
-	buildAuthHeaders,
-	syntheticUnauthenticatedResponse,
-	withDefaultTimeout,
-	withTokenRetry,
-	type TokenRetryOptions,
-} from './auth-core';
-import { platformConfig } from './config';
+  buildAuthHeaders,
+  syntheticUnauthenticatedResponse,
+  withDefaultTimeout,
+  withTokenRetry,
+  type TokenRetryOptions,
+} from "./auth-core";
+import { platformConfig } from "./config";
 
 /**
  * Get the current auth token. Delegates directly to `platformConfig().getToken()`
  * — any caching/deduplication the host wants happens inside that function.
  */
 export async function getSupabaseAccessToken(): Promise<string | null> {
-	return platformConfig().getToken();
+  return platformConfig().getToken();
 }
 
 /**
@@ -58,11 +58,15 @@ export async function getSupabaseAccessToken(): Promise<string | null> {
  * top-of-file doc comment) gets invalidated between attempts as intended.
  */
 export async function getSupabaseAccessTokenWithRetry(
-	options?: TokenRetryOptions,
+  options?: TokenRetryOptions,
 ): Promise<string | null> {
-	// The retry loop itself lives in `auth-core.ts` (pure, un-mockable in
-	// tests) — this delegate just binds it to the live platform config.
-	return withTokenRetry(() => platformConfig().getToken(), options, invalidateTokenCache);
+  // The retry loop itself lives in `auth-core.ts` (pure, un-mockable in
+  // tests) — this delegate just binds it to the live platform config.
+  return withTokenRetry(
+    () => platformConfig().getToken(),
+    options,
+    invalidateTokenCache,
+  );
 }
 
 /**
@@ -70,14 +74,14 @@ export async function getSupabaseAccessTokenWithRetry(
  * The next getSupabaseAccessToken() call will fetch fresh.
  */
 export function invalidateTokenCache(): void {
-	setCachedAuthToken(null);
+  setCachedAuthToken(null);
 }
 
 /**
  * Sync the resolved auth token cache without affecting bootstrap mode.
  */
 export function setCachedAuthToken(token: string | null): void {
-	// Token caching/refresh is owned by the host via platformConfig().getToken().
+  // Token caching/refresh is owned by the host via platformConfig().getToken().
 }
 
 /**
@@ -85,7 +89,7 @@ export function setCachedAuthToken(token: string | null): void {
  * before the browser Supabase client has established local session state.
  */
 export function setBootstrapAuthToken(token: string | null): void {
-	// Token acquisition is owned by the host via platformConfig().getToken().
+  // Token acquisition is owned by the host via platformConfig().getToken().
 }
 
 /**
@@ -99,9 +103,9 @@ export async function getAuthToken(): Promise<string | null> {
 }
 
 export async function getAuthTokenWithRetry(
-	options?: TokenRetryOptions,
+  options?: TokenRetryOptions,
 ): Promise<string | null> {
-	return getSupabaseAccessTokenWithRetry(options);
+  return getSupabaseAccessTokenWithRetry(options);
 }
 
 // ── Shared auth-injecting fetch ──
@@ -119,6 +123,7 @@ function fetchWithAuth(
   init: RequestInit | undefined,
   headers: Headers,
   signal?: AbortSignal,
+  credentials?: RequestCredentials,
 ): Promise<Response> {
   if (input instanceof Request) {
     // Clone the Request with our auth headers baked in.
@@ -127,10 +132,16 @@ function fetchWithAuth(
     const authedRequest = new Request(input, {
       headers,
       ...(signal ? { signal } : {}),
+      ...(credentials ? { credentials } : {}),
     });
     return fetch(authedRequest);
   }
-  return fetch(input, { ...init, headers, ...(signal ? { signal } : {}) });
+  return fetch(input, {
+    ...init,
+    headers,
+    ...(signal ? { signal } : {}),
+    ...(credentials ? { credentials } : {}),
+  });
 }
 
 // Timeout composition, streaming exemption, and header building live in
@@ -159,13 +170,14 @@ export async function authenticatedFetch(
   },
 ): Promise<Response> {
   const { retryOnAuthError = true } = options ?? {};
+  const cookieAuth = platformConfig().browserAuthMode === "cookie";
 
   const token = await getAuthTokenWithRetry();
 
   // Still no token — return a synthetic 401 response instead of sending a
   // naked request. Safe for all callers including the OpenCode SDK which
   // expects fetch() semantics (returns Response, never throws).
-  if (!token) {
+  if (!token && !cookieAuth) {
     return syntheticUnauthenticatedResponse();
   }
 
@@ -174,6 +186,7 @@ export async function authenticatedFetch(
   // stream (see `withDefaultTimeout`) — a "Kortix as a Backend" wrapper must
   // never have a hung sandbox/daemon request wedge its handler forever.
   const signal = withDefaultTimeout(input, init);
+  const credentials = cookieAuth ? "include" : undefined;
 
   // When the OpenCode SDK passes a Request object (single arg, no init),
   // we must construct a new Request with the auth headers baked in.
@@ -181,16 +194,25 @@ export async function authenticatedFetch(
   // in production builds — Next.js's patched fetch and certain browser
   // implementations don't properly merge init.headers onto an existing
   // Request, causing the Authorization header to be silently dropped.
-  const response = await fetchWithAuth(input, init, headers, signal);
+  const response = await fetchWithAuth(
+    input,
+    init,
+    headers,
+    signal,
+    credentials,
+  );
 
   if (response.status === 401) {
     // The cached token is stale. Retry once with fresh token.
     if (retryOnAuthError && token) {
       invalidateTokenCache();
-      const newToken = await getAuthTokenWithRetry({ attempts: 2, baseDelayMs: 200 });
+      const newToken = await getAuthTokenWithRetry({
+        attempts: 2,
+        baseDelayMs: 200,
+      });
       if (newToken && newToken !== token) {
         const retryHeaders = buildAuthHeaders(input, init, newToken);
-        return fetchWithAuth(input, init, retryHeaders, signal);
+        return fetchWithAuth(input, init, retryHeaders, signal, credentials);
       }
     }
   }

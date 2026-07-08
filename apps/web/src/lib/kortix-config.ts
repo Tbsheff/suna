@@ -6,32 +6,37 @@
  * its UI sinks (toast / OS notifications) into the single config seam. Imported
  * for side-effect by the root provider so it runs before any SDK call.
  */
-import { configureKortix } from '@kortix/sdk';
-import { parseFlagOverride } from '@kortix/sdk/feature-flags';
+import { errorToast, infoToast, successToast, warningToast } from '@/components/ui/toast';
 import { getSupabaseAccessToken } from '@/lib/auth-token';
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
 import { isBillingEnabled } from '@/lib/config';
 import { getEnv } from '@/lib/env-config';
 import { handleApiError } from '@/lib/error-handler';
-import { createClient } from '@/lib/supabase/client';
-import { errorToast, infoToast, successToast, warningToast } from '@/components/ui/toast';
 import {
   notifyPermissionRequest,
   notifyQuestion,
   notifySessionError,
   notifyTaskComplete,
 } from '@/lib/web-notifications';
+import { configureKortix } from '@kortix/sdk';
+import { parseFlagOverride } from '@kortix/sdk/feature-flags';
 
 let configured = false;
 
 export function ensureKortixConfigured(): void {
   if (configured) return;
   configured = true;
+  const runtimeEnv = getEnv();
+  const betterAuthCookieMode = isFreshSelfHostBetterAuth(runtimeEnv);
 
   configureKortix({
-    backendUrl: getEnv().BACKEND_URL,
+    backendUrl: runtimeEnv.BACKEND_URL,
     getToken: () => getSupabaseAccessToken(),
+    browserAuthMode: betterAuthCookieMode ? 'cookie' : 'bearer',
     getUserId: async () => {
+      if (betterAuthCookieMode) return null;
       try {
+        const { createClient } = await import('@/lib/supabase/client');
         const {
           data: { user },
         } = await createClient().auth.getUser();
@@ -40,13 +45,15 @@ export function ensureKortixConfigured(): void {
         return null;
       }
     },
-    sandboxId: getEnv().SANDBOX_ID ?? null,
+    sandboxId: runtimeEnv.SANDBOX_ID ?? null,
     billingEnabled: isBillingEnabled(),
     // Literal dotted process.env.NEXT_PUBLIC_* reads are the ONLY form Next's
     // client-bundle compiler inlines — the SDK's own dynamic env lookup yields
     // undefined in the browser, so the flags must be wired here.
     featureFlags: {
-      disableMobileAdvertising: parseFlagOverride(process.env.NEXT_PUBLIC_DISABLE_MOBILE_ADVERTISING),
+      disableMobileAdvertising: parseFlagOverride(
+        process.env.NEXT_PUBLIC_DISABLE_MOBILE_ADVERTISING,
+      ),
       enableDinoGame: parseFlagOverride(process.env.NEXT_PUBLIC_ENABLE_DINO_GAME),
       enableProjects: parseFlagOverride(process.env.NEXT_PUBLIC_ENABLE_PROJECTS),
       enableAutoModel: parseFlagOverride(process.env.NEXT_PUBLIC_ENABLE_AUTO_MODEL),
@@ -61,12 +68,14 @@ export function ensureKortixConfigured(): void {
     onNotify: (e) => {
       const title = e.sessionTitle as string | undefined;
       if (e.kind === 'task-complete') notifyTaskComplete(e.sessionId, title);
-      else if (e.kind === 'session-error') notifySessionError(e.sessionId, e.errorTitle as string, title);
+      else if (e.kind === 'session-error')
+        notifySessionError(e.sessionId, e.errorTitle as string, title);
       else if (e.kind === 'question') notifyQuestion(e.sessionId, e.questionText as string, title);
       else if (e.kind === 'permission')
         notifyPermissionRequest(e.sessionId, e.toolName as string, title);
     },
-    onError: (error, context) => handleApiError(error, context as Parameters<typeof handleApiError>[1]),
+    onError: (error, context) =>
+      handleApiError(error, context as Parameters<typeof handleApiError>[1]),
   });
 }
 

@@ -2,10 +2,10 @@ import { accountHasAppAccess } from '@/lib/auth/account-access';
 import { resolveFirstProjectPathForNewUser } from '@/lib/auth/bootstrap-first-project';
 import { buildDesktopBounceHtml, buildMobileBounceHtml } from '@/lib/auth/desktop-bounce';
 import { isInviteReturnUrl, sanitizeAuthReturnUrl } from '@/lib/auth/return-url';
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
+import { getServerPublicEnv } from '@/lib/public-env-server';
 import { ACTIVE_INSTANCE_COOKIE } from '@kortix/sdk/instance-routes';
 import { fetchAccountStateWithToken } from '@kortix/sdk/projects-client';
-import { getServerPublicEnv } from '@/lib/public-env-server';
-import { createClient } from '@/lib/supabase/server';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
   const desktop = searchParams.get('desktop') === 'true';
   const mobile = searchParams.get('mobile_callback') === '1' && Boolean(searchParams.get('state'));
   const runtimeEnv = getServerPublicEnv();
+  const betterAuthMode = isFreshSelfHostBetterAuth(runtimeEnv);
 
   // Desktop OAuth bounce: Supabase 302'd the user's BROWSER here. Don't
   // exchange the code on the web side — bounce to `kortix://auth/callback`
@@ -94,6 +95,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${baseUrl}/auth?error=${encodeURIComponent(error)}`);
   }
 
+  if (betterAuthMode && (token || type || code)) {
+    const authUrl = new URL(`${baseUrl}/auth`);
+    authUrl.searchParams.set(
+      'error',
+      'This self-host deployment uses password sign-in. OAuth and magic-link callbacks are not enabled yet.',
+    );
+    if (next) authUrl.searchParams.set('returnUrl', next);
+    return NextResponse.redirect(authUrl);
+  }
+
+  const { createClient } = await import('@/lib/supabase/server');
   const supabase = await createClient();
 
   // Handle token-based verification (email confirmation, etc.)

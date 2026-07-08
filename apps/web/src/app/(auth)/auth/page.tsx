@@ -25,12 +25,17 @@ import { Input } from '@/components/ui/input';
 import { WallpaperBackground } from '@/components/ui/wallpaper-background';
 import { useAuth } from '@/features/providers/auth-provider';
 import { invalidateTokenCache, setBootstrapAuthToken } from '@/lib/auth-token';
+import { clearLegacySupabaseAuthArtifacts } from '@/lib/auth/legacy-supabase-cleanup';
 import { buildMobileSessionHandoffUrl } from '@/lib/auth/mobile-handoff';
 import { sanitizeAuthReturnUrl } from '@/lib/auth/return-url';
+import {
+  authApiBaseUrl,
+  betterAuthErrorMessage,
+  isFreshSelfHostBetterAuth,
+} from '@/lib/auth/runtime';
 import { authRedirectUrl } from '@/lib/desktop';
 import { getEnv } from '@/lib/env-config';
 import { emailDomain, isWorkEmail } from '@/lib/personal-email';
-import { createClient as createBrowserSupabaseClient } from '@/lib/supabase/client';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import {
@@ -88,15 +93,18 @@ function AuthCardForm({
   const tI18nHardcoded = useTranslations('hardcodedUi');
   const tHardcodedUi = useTranslations('hardcodedUi');
   const router = useRouter();
+  const runtimeEnv = useMemo(() => getEnv(), []);
+  const betterAuthMode = isFreshSelfHostBetterAuth(runtimeEnv);
   const [mode, setMode] = useState<Mode>('signup');
   const enabledMethods = useMemo(() => {
-    const raw = getEnv().AUTH_METHODS || 'magic,password';
+    if (betterAuthMode) return ['password'] as AuthMethod[];
+    const raw = runtimeEnv.AUTH_METHODS || 'magic,password';
     const parsed = raw
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter((s): s is AuthMethod => s === 'magic' || s === 'password');
     return parsed.length ? parsed : ['magic', 'password'];
-  }, []);
+  }, [betterAuthMode, runtimeEnv.AUTH_METHODS]);
   const magicLinkEnabled = enabledMethods.includes('magic');
   const passwordEnabled = enabledMethods.includes('password');
   const [method, setMethod] = useState<AuthMethod>(magicLinkEnabled ? 'magic' : 'password');
@@ -120,13 +128,66 @@ function AuthCardForm({
   };
 
   const enabledProviders = useMemo(() => {
-    const raw = getEnv().AUTH_PROVIDERS || '';
+    if (betterAuthMode) return [];
+    const raw = runtimeEnv.AUTH_PROVIDERS || '';
     return raw
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-  }, []);
+  }, [betterAuthMode, runtimeEnv.AUTH_PROVIDERS]);
   const googleEnabled = enabledProviders.includes('google');
+
+  const handleBetterAuthPassword = async (formData: FormData) => {
+    const email = String(formData.get('email') || '')
+      .trim()
+      .toLowerCase();
+    const password = String(formData.get('password') || '');
+    const confirmPassword = String(formData.get('confirmPassword') || '');
+
+    if (!email || !email.includes('@')) {
+      return { message: 'Please enter a valid email address' };
+    }
+    if (!password || password.length < 6) {
+      return { message: 'Password must be at least 6 characters' };
+    }
+    if (mode === 'signup' && password !== confirmPassword) {
+      return { message: 'Passwords do not match' };
+    }
+
+    const endpoint = mode === 'signup' ? 'sign-up/email' : 'sign-in/email';
+    const response = await fetch(`${authApiBaseUrl(runtimeEnv)}/${endpoint}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        email,
+        password,
+        ...(mode === 'signup' ? { name: email.split('@')[0] || email } : {}),
+      }),
+    });
+
+    if (!response.ok) {
+      return {
+        message: await betterAuthErrorMessage(
+          response,
+          mode === 'signup' ? 'Could not create account' : 'Invalid email or password',
+        ),
+      };
+    }
+
+    clearLegacySupabaseAuthArtifacts();
+    setBootstrapAuthToken(null);
+    invalidateTokenCache();
+
+    const redirectUrl = new URL(returnUrl, 'http://localhost');
+    redirectUrl.searchParams.set('auth_event', mode === 'signup' ? 'signup' : 'login');
+    redirectUrl.searchParams.set('auth_method', 'email');
+
+    return {
+      success: true,
+      redirectTo: `${redirectUrl.pathname}${redirectUrl.search}`,
+    };
+  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -159,8 +220,9 @@ function AuthCardForm({
     // routing with the email flow as the always-present fallback.
     const email = String(formData.get('email') || '');
     const domain = emailDomain(email);
-    if (domain && isWorkEmail(email)) {
+    if (!betterAuthMode && domain && isWorkEmail(email)) {
       try {
+        const { createClient: createBrowserSupabaseClient } = await import('@/lib/supabase/client');
         const supabase = createBrowserSupabaseClient();
         const callbackParams = new URLSearchParams();
         if (returnUrl) callbackParams.set('returnUrl', returnUrl);
@@ -191,8 +253,9 @@ function AuthCardForm({
     }
 
     try {
-      const result =
-        method === 'magic'
+      const result = betterAuthMode
+        ? await handleBetterAuthPassword(formData)
+        : method === 'magic'
           ? mode === 'signup'
             ? await signUpWithMagicLink(null, formData)
             : await signInWithMagicLink(null, formData)
@@ -233,6 +296,8 @@ function AuthCardForm({
       const tokens = result as { accessToken?: string | null; refreshToken?: string | null };
       if (tokens.accessToken && tokens.refreshToken) {
         try {
+          const { createClient: createBrowserSupabaseClient } =
+            await import('@/lib/supabase/client');
           const supabase = createBrowserSupabaseClient();
           await supabase.auth.setSession({
             access_token: tokens.accessToken,
@@ -296,6 +361,8 @@ function AuthCardForm({
       const tokens = result as { accessToken?: string | null; refreshToken?: string | null };
       if (tokens.accessToken && tokens.refreshToken) {
         try {
+          const { createClient: createBrowserSupabaseClient } =
+            await import('@/lib/supabase/client');
           const supabase = createBrowserSupabaseClient();
           await supabase.auth.setSession({
             access_token: tokens.accessToken,

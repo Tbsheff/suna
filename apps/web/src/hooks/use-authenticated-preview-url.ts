@@ -1,18 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { getAuthToken } from '@/lib/auth-token';
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
+import { getEnv } from '@/lib/env-config';
 import { useServerStore } from '@/stores/server-store';
 import {
+  appendPreviewToken,
   buildPreviewAuthEndpoint,
   isSubdomainPreviewUrl,
-  appendPreviewToken,
 } from '@kortix/sdk/session';
+import { useEffect, useState } from 'react';
 
 // The preview-proxy auth helpers now live in the SDK (single source of truth,
 // verified against the current `/proxy` + `/v1/p/` surface). Re-exported here so
 // existing import sites keep resolving.
-export { buildPreviewAuthEndpoint, isSubdomainPreviewUrl, appendPreviewToken };
+export { appendPreviewToken, buildPreviewAuthEndpoint, isSubdomainPreviewUrl };
 
 /**
  * Pre-authenticates preview proxy URLs via cookie-based auth.
@@ -47,10 +49,11 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
     let cancelled = false;
 
     async function authenticateAndExpose() {
+      const betterAuthMode = isFreshSelfHostBetterAuth(getEnv());
       const token = await getAuthToken();
       if (cancelled) return;
 
-      if (!token) {
+      if (!token && !betterAuthMode) {
         // No token available — expose bare URL (will likely 401, but nothing
         // we can do). Better than hanging in loading state forever.
         setAuthenticatedUrl(previewUrl);
@@ -61,7 +64,7 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
       // never reaches them, so authenticate the first request with a one-shot
       // ?token. The subdomain proxy validates it, marks the subdomain authed
       // in-memory for sub-resources, and strips the token before forwarding.
-      if (isSubdomainPreviewUrl(previewUrl)) {
+      if (isSubdomainPreviewUrl(previewUrl) && token) {
         setAuthenticatedUrl(appendPreviewToken(previewUrl, token));
         return;
       }
@@ -77,10 +80,12 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
         await fetch(authEndpoint, {
           method: 'POST',
           credentials: 'include',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
+          headers: token
+            ? {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              }
+            : { 'Content-Type': 'application/json' },
         });
       } catch {
         // Auth endpoint failed — expose bare URL anyway (will 401 on load,
@@ -93,9 +98,7 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
         await fetch(previewUrl, {
           method: 'HEAD',
           credentials: 'include',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
         });
       } catch {
         // Pre-auth failed — proceed anyway, cookie should handle it.
@@ -114,8 +117,9 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
     // Refresh cookie periodically (cookie has 1-hour Max-Age; refresh every 55s)
     const interval = setInterval(() => {
       (async () => {
+        const betterAuthMode = isFreshSelfHostBetterAuth(getEnv());
         const token = await getAuthToken();
-        if (cancelled || !token) return;
+        if (cancelled || (!token && !betterAuthMode)) return;
 
         const authEndpoint = buildPreviewAuthEndpoint(previewUrl, serverUrl);
         if (!authEndpoint) {
@@ -126,10 +130,12 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
           await fetch(authEndpoint, {
             method: 'POST',
             credentials: 'include',
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
+            headers: token
+              ? {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'application/json',
+                }
+              : { 'Content-Type': 'application/json' },
           });
         } catch {
           // Refresh failed — cookie is still valid for a while

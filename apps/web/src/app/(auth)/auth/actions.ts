@@ -4,10 +4,29 @@ import { accountHasAppAccess } from '@/lib/auth/account-access';
 import { resolveFirstProjectPathForNewUser } from '@/lib/auth/bootstrap-first-project';
 import { buildMobileSessionHandoffUrl } from '@/lib/auth/mobile-handoff';
 import { isInviteReturnUrl, sanitizeAuthReturnUrl } from '@/lib/auth/return-url';
+import { absoluteAuthApiBaseUrl, isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
 import { getServerPublicEnv } from '@/lib/public-env-server';
-import { createClient } from '@/lib/supabase/server';
 import { fetchAccountStateWithToken } from '@kortix/sdk/projects-client';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+
+function isBetterAuthServerMode(): boolean {
+  return isFreshSelfHostBetterAuth(getServerPublicEnv());
+}
+
+async function legacySupabaseClient() {
+  if (isBetterAuthServerMode()) {
+    throw new Error('Supabase auth is disabled for fresh self-host Better Auth');
+  }
+  const { createClient } = await import('@/lib/supabase/server');
+  return createClient();
+}
+
+function deferredBetterAuthMessage(feature: string) {
+  return {
+    message: `${feature} is not available in fresh self-host Better Auth yet. Use email and password for now.`,
+  };
+}
 
 function normalizeTrustedOrigin(value?: string | null): string | null {
   if (!value) return null;
@@ -78,6 +97,10 @@ function emailRedirectUrl({
 }
 
 export async function signIn(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Magic-link sign in');
+  }
+
   const email = formData.get('email') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
   const origin = formData.get('origin') as string;
@@ -89,7 +112,7 @@ export async function signIn(prevState: any, formData: FormData) {
     return { message: 'Please enter a valid email address' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
   const normalizedEmail = email.trim().toLowerCase();
 
   // Use magic link (passwordless) authentication
@@ -135,6 +158,10 @@ export async function signIn(prevState: any, formData: FormData) {
 }
 
 export async function signUp(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Magic-link sign up');
+  }
+
   const origin = formData.get('origin') as string;
   const email = formData.get('email') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
@@ -175,7 +202,7 @@ export async function signUp(prevState: any, formData: FormData) {
     return { signupClosed: true, message: 'Signups are currently closed. Request access below.' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
 
   // Use magic link (passwordless) authentication - auto-creates account
   let emailRedirectTo: string;
@@ -252,6 +279,10 @@ export async function requestAccess(prevState: any, formData: FormData) {
 }
 
 export async function forgotPassword(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Password reset');
+  }
+
   const email = formData.get('email') as string;
   const origin = formData.get('origin') as string;
 
@@ -259,7 +290,7 @@ export async function forgotPassword(prevState: any, formData: FormData) {
     return { message: 'Please enter a valid email address' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${trustedWebOrigin(origin)}/auth/reset-password`,
@@ -276,6 +307,10 @@ export async function forgotPassword(prevState: any, formData: FormData) {
 }
 
 export async function resetPassword(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Password reset');
+  }
+
   const password = formData.get('password') as string;
   const confirmPassword = formData.get('confirmPassword') as string;
 
@@ -287,7 +322,7 @@ export async function resetPassword(prevState: any, formData: FormData) {
     return { message: 'Passwords do not match' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
 
   const { error } = await supabase.auth.updateUser({
     password,
@@ -304,6 +339,10 @@ export async function resetPassword(prevState: any, formData: FormData) {
 }
 
 export async function resendMagicLink(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Magic-link resend');
+  }
+
   const email = formData.get('email') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
   const origin = formData.get('origin') as string;
@@ -315,7 +354,7 @@ export async function resendMagicLink(prevState: any, formData: FormData) {
     return { message: 'Please enter a valid email address' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
   const normalizedEmail = email.trim().toLowerCase();
 
   // Use magic link (passwordless) authentication
@@ -361,6 +400,10 @@ export async function resendMagicLink(prevState: any, formData: FormData) {
 }
 
 export async function sendOtpCode(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Email code sign in');
+  }
+
   const email = formData.get('email') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
   const origin = formData.get('origin') as string;
@@ -371,7 +414,7 @@ export async function sendOtpCode(prevState: any, formData: FormData) {
     return { message: 'Please enter a valid email address' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
   const normalizedEmail = email.trim().toLowerCase();
 
   let emailRedirectTo: string;
@@ -406,6 +449,13 @@ export async function sendOtpCode(prevState: any, formData: FormData) {
 }
 
 export async function signInWithPassword(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return {
+      message:
+        'Fresh self-host Better Auth password sign-in is handled in the browser so the session cookie can be stored.',
+    };
+  }
+
   const email = formData.get('email') as string;
   const password = formData.get('password') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
@@ -420,7 +470,7 @@ export async function signInWithPassword(prevState: any, formData: FormData) {
     return { message: 'Password must be at least 6 characters' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
 
   const { data, error } = await supabase.auth.signInWithPassword({
     email: email.trim().toLowerCase(),
@@ -468,6 +518,13 @@ export async function signInWithPassword(prevState: any, formData: FormData) {
  * `enable_confirmations`, not by any billing flag.
  */
 export async function signUpWithPassword(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return {
+      message:
+        'Fresh self-host Better Auth password sign-up is handled in the browser so the session cookie can be stored.',
+    };
+  }
+
   const email = (formData.get('email') as string | null)?.trim().toLowerCase();
   const password = formData.get('password') as string;
   const confirmPassword = formData.get('confirmPassword') as string;
@@ -485,7 +542,7 @@ export async function signUpWithPassword(prevState: any, formData: FormData) {
     return { message: 'Passwords do not match' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
   const emailRedirectTo = emailRedirectUrl({
     origin,
     returnUrl,
@@ -577,7 +634,30 @@ export async function signUpWithPassword(prevState: any, formData: FormData) {
 }
 
 export async function signOut() {
-  const supabase = await createClient();
+  if (isBetterAuthServerMode()) {
+    const runtimeEnv = getServerPublicEnv();
+    const requestHeaders = await headers();
+    const cookieHeader = requestHeaders.get('cookie') || '';
+    const origin = requestHeaders.get('origin');
+    try {
+      await fetch(`${absoluteAuthApiBaseUrl(runtimeEnv, origin)}/sign-out`, {
+        method: 'POST',
+        headers: cookieHeader ? { cookie: cookieHeader } : undefined,
+        signal: AbortSignal.timeout(3_000),
+      });
+    } catch {
+      // Sign-out should always complete client-side even if the API is unavailable.
+    }
+    const cookieStore = await cookies();
+    for (const cookie of cookieStore.getAll()) {
+      if (cookie.name.includes('better-auth') || cookie.name.startsWith('__Secure-better-auth')) {
+        cookieStore.set(cookie.name, '', { maxAge: 0, path: '/' });
+      }
+    }
+    return redirect('/');
+  }
+
+  const supabase = await legacySupabaseClient();
 
   // Tell our backend first so it can audit the logout + mark the
   // session revoked in account_session_activity. The Supabase token
@@ -616,6 +696,10 @@ export async function signOut() {
 }
 
 export async function verifyOtp(prevState: any, formData: FormData) {
+  if (isBetterAuthServerMode()) {
+    return deferredBetterAuthMessage('Email code verification');
+  }
+
   const email = formData.get('email') as string;
   const token = formData.get('token') as string;
   const returnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
@@ -630,7 +714,7 @@ export async function verifyOtp(prevState: any, formData: FormData) {
     return { message: 'Please enter the 6-digit code from your email' };
   }
 
-  const supabase = await createClient();
+  const supabase = await legacySupabaseClient();
 
   const { data, error } = await supabase.auth.verifyOtp({
     email: email.trim().toLowerCase(),

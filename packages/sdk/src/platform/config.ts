@@ -24,6 +24,8 @@ export interface KortixPlatformConfig {
   backendUrl: string;
   /** Returns the current bearer (Supabase JWT, PAT, or API key) — or null if unauthenticated. */
   getToken: () => Promise<string | null>;
+  /** Browser API auth transport. Omitted/`bearer` preserves the legacy token-required path. */
+  browserAuthMode?: "bearer" | "cookie";
   /** Optional UI error sink (toast/log). No-op by default. */
   onError?: (error: unknown, context?: unknown) => void;
   /** Default sandbox id for local/single-sandbox hosts (was `getEnv().SANDBOX_ID`). */
@@ -33,9 +35,17 @@ export interface KortixPlatformConfig {
   /** Current user id, used to scope the offline message cache. */
   getUserId?: () => Promise<string | null>;
   /** Toast sink — the host renders it. */
-  onToast?: (level: 'info' | 'success' | 'error' | 'warning', message: string, options?: unknown) => void;
+  onToast?: (
+    level: "info" | "success" | "error" | "warning",
+    message: string,
+    options?: unknown,
+  ) => void;
   /** OS/web-notification sink — the host renders it. */
-  onNotify?: (event: { kind: string; sessionId: string; [key: string]: unknown }) => void;
+  onNotify?: (event: {
+    kind: string;
+    sessionId: string;
+    [key: string]: unknown;
+  }) => void;
   /** Explicit per-flag overrides for `@kortix/sdk/feature-flags` (portable path). */
   featureFlags?: KortixFeatureFlagOverrides;
 }
@@ -46,7 +56,7 @@ export interface KortixPlatformConfig {
  * any real data call — an unauthenticated default just yields no token / no URL.
  */
 const DEFAULT: KortixPlatformConfig = {
-  backendUrl: '',
+  backendUrl: "",
   getToken: async () => null,
 };
 
@@ -63,7 +73,9 @@ let current: KortixPlatformConfig | null = null;
 let configResolver: (() => KortixPlatformConfig | undefined) | null = null;
 
 /** @internal Registration seam for `@kortix/sdk/server`. Not for host use. */
-export function __setConfigResolver(fn: (() => KortixPlatformConfig | undefined) | null): void {
+export function __setConfigResolver(
+  fn: (() => KortixPlatformConfig | undefined) | null,
+): void {
   configResolver = fn;
 }
 
@@ -72,7 +84,8 @@ export function __setConfigResolver(fn: (() => KortixPlatformConfig | undefined)
  *  whatever was registered before it, instead of clobbering a resolver another
  *  test file registered in the same process (bun runs all `src/**\/*.test.ts`
  *  files in one process, sharing this module's state). */
-export function __getConfigResolver(): (() => KortixPlatformConfig | undefined) | null {
+export function __getConfigResolver():
+  (() => KortixPlatformConfig | undefined) | null {
   return configResolver;
 }
 
@@ -90,7 +103,10 @@ export function __getConfigResolver(): (() => KortixPlatformConfig | undefined) 
  * `opts.global === false` (used internally by `createScopedKortix`) skips the
  * global write entirely, so a scoped client never touches/clobbers `current`.
  */
-export function configureKortix(config: KortixPlatformConfig, opts?: { global?: boolean }): void {
+export function configureKortix(
+  config: KortixPlatformConfig,
+  opts?: { global?: boolean },
+): void {
   if (opts?.global === false) return;
   current = config;
 }

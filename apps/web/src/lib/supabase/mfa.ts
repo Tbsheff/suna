@@ -1,16 +1,17 @@
-import { createClient } from './client';
 import type {
-  FactorInfo,
-  PhoneVerificationEnroll,
-  PhoneVerificationChallenge,
-  PhoneVerificationVerify,
-  PhoneVerificationChallengeAndVerify,
-  PhoneVerificationResponse,
-  EnrollFactorResponse,
-  ChallengeResponse,
-  ListFactorsResponse,
   AALResponse,
+  ChallengeResponse,
+  EnrollFactorResponse,
+  FactorInfo,
+  ListFactorsResponse,
+  PhoneVerificationChallenge,
+  PhoneVerificationChallengeAndVerify,
+  PhoneVerificationEnroll,
+  PhoneVerificationResponse,
+  PhoneVerificationVerify,
 } from '@/lib/api/phone-verification';
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
+import { getEnv } from '@/lib/env-config';
 
 /**
  * Extract a human-readable message from an unknown thrown value. Preserves the
@@ -29,6 +30,16 @@ function toErrorMessage(error: unknown): string {
 // Users created after this date will be required to have phone verification
 // Users created before this date are grandfathered in and not required to verify
 const PHONE_VERIFICATION_CUTOFF_DATE = new Date('2025-12-24T00:09:30.000Z');
+const BETTER_AUTH_MFA_UNAVAILABLE =
+  'MFA is not available in fresh self-host Better Auth yet. Account MFA gates safe-deny until the Better Auth MFA slice is implemented.';
+
+async function legacySupabaseMfaClient() {
+  if (isFreshSelfHostBetterAuth(getEnv())) {
+    throw new Error(BETTER_AUTH_MFA_UNAVAILABLE);
+  }
+  const { createClient } = await import('./client');
+  return createClient();
+}
 
 function isPhoneVerificationMandatory(): boolean {
   const envVal = process.env.NEXT_PUBLIC_PHONE_NUMBER_MANDATORY;
@@ -41,7 +52,7 @@ export const supabaseMFAService = {
    * Enroll phone number for SMS-based 2FA
    */
   async enrollPhoneNumber(data: PhoneVerificationEnroll): Promise<EnrollFactorResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.enroll({
@@ -75,7 +86,7 @@ export const supabaseMFAService = {
    * Create a challenge for an enrolled phone factor (sends SMS)
    */
   async createChallenge(data: PhoneVerificationChallenge): Promise<ChallengeResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.challenge({
@@ -92,7 +103,9 @@ export const supabaseMFAService = {
 
       return {
         id: response.data.id,
-        expires_at: response.data.expires_at ? new Date(response.data.expires_at * 1000).toISOString() : undefined,
+        expires_at: response.data.expires_at
+          ? new Date(response.data.expires_at * 1000).toISOString()
+          : undefined,
       };
     } catch (error: unknown) {
       console.error('❌ Create SMS challenge failed:', error);
@@ -104,7 +117,7 @@ export const supabaseMFAService = {
    * Verify SMS code for phone verification
    */
   async verifyChallenge(data: PhoneVerificationVerify): Promise<PhoneVerificationResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.verify({
@@ -130,8 +143,10 @@ export const supabaseMFAService = {
   /**
    * Create challenge and verify in one step
    */
-  async challengeAndVerify(data: PhoneVerificationChallengeAndVerify): Promise<PhoneVerificationResponse> {
-    const supabase = createClient();
+  async challengeAndVerify(
+    data: PhoneVerificationChallengeAndVerify,
+  ): Promise<PhoneVerificationResponse> {
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.challengeAndVerify({
@@ -157,7 +172,7 @@ export const supabaseMFAService = {
    * Resend SMS code (create new challenge for existing factor)
    */
   async resendSMS(factorId: string): Promise<ChallengeResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.challenge({
@@ -174,7 +189,9 @@ export const supabaseMFAService = {
 
       return {
         id: response.data.id,
-        expires_at: response.data.expires_at ? new Date(response.data.expires_at * 1000).toISOString() : undefined,
+        expires_at: response.data.expires_at
+          ? new Date(response.data.expires_at * 1000).toISOString()
+          : undefined,
       };
     } catch (error: unknown) {
       console.error('❌ Resend SMS failed:', error);
@@ -186,10 +203,13 @@ export const supabaseMFAService = {
    * List all enrolled MFA factors
    */
   async listFactors(): Promise<ListFactorsResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
-      const { data: { user }, error } = await supabase.auth.getUser();
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
 
       if (error) {
         throw new Error(error.message);
@@ -226,7 +246,7 @@ export const supabaseMFAService = {
    * Remove phone verification from account
    */
   async unenrollFactor(factorId: string): Promise<PhoneVerificationResponse> {
-    const supabase = createClient();
+    const supabase = await legacySupabaseMfaClient();
 
     try {
       const response = await supabase.auth.mfa.unenroll({
@@ -251,10 +271,23 @@ export const supabaseMFAService = {
    * Get Authenticator Assurance Level
    */
   async getAAL(): Promise<AALResponse> {
-    const supabase = createClient();
+    if (isFreshSelfHostBetterAuth(getEnv())) {
+      return {
+        current_level: 'aal1',
+        next_level: 'aal1',
+        factors: [],
+        verification_required: false,
+        action_required: 'not_enrolled',
+        message: BETTER_AUTH_MFA_UNAVAILABLE,
+      };
+    }
+
+    const supabase = await legacySupabaseMfaClient();
 
     // If no active Supabase session (e.g. pre-login), return safe defaults.
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
     if (!session) {
       return {
         current_level: 'aal1',
@@ -278,7 +311,10 @@ export const supabaseMFAService = {
         throw new Error(aalResponse.error.message);
       }
 
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
       if (userError) {
         throw new Error(userError.message);
@@ -361,14 +397,19 @@ export const supabaseMFAService = {
       }
 
       const phoneVerificationRequired = isNewUser && isPhoneVerificationMandatory();
-      verificationRequired = !!(isNewUser && verificationRequired && isPhoneVerificationMandatory());
+      verificationRequired = !!(
+        isNewUser &&
+        verificationRequired &&
+        isPhoneVerificationMandatory()
+      );
 
       return {
         current_level: current ?? undefined,
         next_level: nextLevel ?? undefined,
         // Supabase types currentAuthenticationMethods as string[] | AMREntry[];
         // `any` keeps the `.method` access valid across both arms of the union.
-        current_authentication_methods: aalResponse.data?.currentAuthenticationMethods?.map((m: any) => m.method) || [],
+        current_authentication_methods:
+          aalResponse.data?.currentAuthenticationMethods?.map((m: any) => m.method) || [],
         action_required: actionRequired,
         message: message,
         phone_verification_required: phoneVerificationRequired ?? false,

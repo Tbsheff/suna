@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod';
 
 /**
  * BACKEND_URL may be EITHER:
@@ -10,20 +10,15 @@ import { z } from 'zod'
  * Server-side callers that build a URL must resolve the absolute
  * `process.env.BACKEND_URL` rather than this (possibly relative) public value.
  */
-const backendUrlSchema = z
-  .string()
-  .refine(
-    (value) => {
-      if (value.startsWith('/')) return true // root-relative (same-origin proxy)
-      try {
-        const parsed = new URL(value)
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      } catch {
-        return false
-      }
-    },
-    'BACKEND_URL must be an absolute http(s) URL or a root-relative path (e.g. "/v1")',
-  )
+const backendUrlSchema = z.string().refine((value) => {
+  if (value.startsWith('/')) return true; // root-relative (same-origin proxy)
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}, 'BACKEND_URL must be an absolute http(s) URL or a root-relative path (e.g. "/v1")');
 
 /**
  * SUPABASE_URL may be EITHER:
@@ -36,50 +31,75 @@ const backendUrlSchema = z
  *    `window.location.origin` before handing it to supabase-js (which requires an
  *    absolute URL). Mirrors BACKEND_URL above.
  */
-const supabaseUrlSchema = z
-  .string()
-  .refine(
-    (value) => {
-      if (value.startsWith('/')) return true // root-relative (same-origin proxy)
-      try {
-        const parsed = new URL(value)
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      } catch {
-        return false
+const supabaseUrlSchema = z.string().refine((value) => {
+  if (value.startsWith('/')) return true; // root-relative (same-origin proxy)
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}, 'SUPABASE_URL must be an absolute http(s) URL or a root-relative path (e.g. "/supabase")');
+
+const RuntimeEnvSchema = z
+  .object({
+    SUPABASE_URL: z
+      .union([supabaseUrlSchema, z.literal('')])
+      .optional()
+      .default(''),
+    SUPABASE_ANON_KEY: z.string().optional().default(''),
+    BACKEND_URL: backendUrlSchema,
+    /** Publicly-reachable API ORIGIN (scheme://host, no /v1) for webhooks that
+     *  EXTERNAL services (e.g. Slack) must call. BACKEND_URL can't serve this: in
+     *  local dev it's intentionally localhost so the BROWSER talks to the API
+     *  directly. This carries the same public origin sandbox callbacks use — the
+     *  dev Cloudflare tunnel locally, the real API origin in prod. Optional;
+     *  callers fall back to BACKEND_URL when unset. */
+    WEBHOOK_BASE_URL: z.string().optional(),
+    /** Whether billing/paywall UI is enabled. Mirrors the backend's
+     *  KORTIX_BILLING_INTERNAL_ENABLED. Set via NEXT_PUBLIC_BILLING_ENABLED. */
+    BILLING_ENABLED: z.boolean().default(false),
+    APP_URL: z.string().url('APP_URL must be a valid URL').default('http://localhost:3000'),
+    /** Self-host/local override for the sandbox id; empty in cloud (the active
+     *  session runtime sandbox is the source of truth). No legacy 'kortix-sandbox'
+     *  default — that masked the real sandbox and produced 403s on cloud sessions. */
+    SANDBOX_ID: z.string().optional().default(''),
+    /** Comma-separated list of social auth providers to surface on the auth page (e.g. "google"). Empty = none. */
+    AUTH_PROVIDERS: z.string().optional().default(''),
+    /** Comma-separated list of email auth methods to surface on the auth page (e.g. "magic,password"). */
+    AUTH_METHODS: z.string().optional().default('magic,password'),
+    AUTH_PROVIDER: z.enum(['supabase', 'better_auth']).optional().default('supabase'),
+    AUTH_DEPLOYMENT_MODE: z
+      .enum(['dev', 'managed', 'legacy_self_host', 'fresh_self_host'])
+      .optional()
+      .default('dev'),
+    /** Unified platform version (root VERSION file) — surfaced for the UI footer / about. */
+    VERSION: z.string().optional().default('dev'),
+  })
+  .superRefine((env, ctx) => {
+    const freshBetterAuth =
+      env.AUTH_PROVIDER === 'better_auth' && env.AUTH_DEPLOYMENT_MODE === 'fresh_self_host';
+
+    if (!freshBetterAuth) {
+      if (!env.SUPABASE_URL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SUPABASE_URL'],
+          message: 'SUPABASE_URL is required for Supabase-backed web auth',
+        });
       }
-    },
-    'SUPABASE_URL must be an absolute http(s) URL or a root-relative path (e.g. "/supabase")',
-  )
+      if (!env.SUPABASE_ANON_KEY) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SUPABASE_ANON_KEY'],
+          message: 'SUPABASE_ANON_KEY is required for Supabase-backed web auth',
+        });
+      }
+    }
+  });
 
-const RuntimeEnvSchema = z.object({
-  SUPABASE_URL: supabaseUrlSchema,
-  SUPABASE_ANON_KEY: z.string().min(1, 'SUPABASE_ANON_KEY is required'),
-  BACKEND_URL: backendUrlSchema,
-  /** Publicly-reachable API ORIGIN (scheme://host, no /v1) for webhooks that
-   *  EXTERNAL services (e.g. Slack) must call. BACKEND_URL can't serve this: in
-   *  local dev it's intentionally localhost so the BROWSER talks to the API
-   *  directly. This carries the same public origin sandbox callbacks use — the
-   *  dev Cloudflare tunnel locally, the real API origin in prod. Optional;
-   *  callers fall back to BACKEND_URL when unset. */
-  WEBHOOK_BASE_URL: z.string().optional(),
-  /** Whether billing/paywall UI is enabled. Mirrors the backend's
-   *  KORTIX_BILLING_INTERNAL_ENABLED. Set via NEXT_PUBLIC_BILLING_ENABLED. */
-  BILLING_ENABLED: z.boolean().default(false),
-  APP_URL: z.string().url('APP_URL must be a valid URL').default('http://localhost:3000'),
-  /** Self-host/local override for the sandbox id; empty in cloud (the active
-   *  session runtime sandbox is the source of truth). No legacy 'kortix-sandbox'
-   *  default — that masked the real sandbox and produced 403s on cloud sessions. */
-  SANDBOX_ID: z.string().optional().default(''),
-  /** Comma-separated list of social auth providers to surface on the auth page (e.g. "google"). Empty = none. */
-  AUTH_PROVIDERS: z.string().optional().default(''),
-  /** Comma-separated list of email auth methods to surface on the auth page (e.g. "magic,password"). */
-  AUTH_METHODS: z.string().optional().default('magic,password'),
-  /** Unified platform version (root VERSION file) — surfaced for the UI footer / about. */
-  VERSION: z.string().optional().default('dev'),
-})
-
-export type RuntimeEnv = z.infer<typeof RuntimeEnvSchema>
+export type RuntimeEnv = z.infer<typeof RuntimeEnvSchema>;
 
 export function parseRuntimeEnv(raw: Partial<RuntimeEnv>): RuntimeEnv {
-  return RuntimeEnvSchema.parse({ ...raw })
+  return RuntimeEnvSchema.parse({ ...raw });
 }

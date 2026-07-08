@@ -2,8 +2,9 @@
 
 import { Button } from '@/components/ui/button';
 import { KortixLoader } from '@/components/ui/kortix-loader';
+import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
 import { authRedirectUrl } from '@/lib/desktop';
-import { createClient } from '@/lib/supabase/client';
+import { getEnv } from '@/lib/env-config';
 import { toast } from '@/lib/toast';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -43,12 +44,18 @@ export default function GoogleSignIn({
   mobileCallbackState,
 }: GoogleSignInProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const supabase = createClient();
   const t = useTranslations('auth');
+  const betterAuthMode = isFreshSelfHostBetterAuth(getEnv());
 
   const handleGoogleSignIn = async () => {
     try {
+      if (betterAuthMode) {
+        toast.info('Google sign-in is not available in fresh self-host Better Auth yet.');
+        return;
+      }
       setIsLoading(true);
+      const { createClient } = await import('@/lib/supabase/client');
+      const supabase = createClient();
 
       if (referralCode) {
         document.cookie = `pending-referral-code=${referralCode.trim().toUpperCase()}; path=/; max-age=600; SameSite=Lax`;
@@ -85,14 +92,20 @@ export default function GoogleSignIn({
   return (
     <Button
       onClick={handleGoogleSignIn}
-      disabled={isLoading}
+      disabled={isLoading || betterAuthMode}
       variant="outline"
       size="lg"
       className="h-11 w-full rounded-xl"
       type="button"
     >
       {isLoading ? <KortixLoader size="small" /> : <GoogleIcon className="h-4 w-4" />}
-      <span>{isLoading ? t('signingIn') : t('continueWithGoogle')}</span>
+      <span>
+        {betterAuthMode
+          ? 'Google sign-in unavailable'
+          : isLoading
+            ? t('signingIn')
+            : t('continueWithGoogle')}
+      </span>
     </Button>
   );
 }

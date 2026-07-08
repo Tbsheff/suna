@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { parseRuntimeEnv } from './env-schema';
 
 // Runtime env keys this module reads. Stripped from the child process to
 // reproduce the production BUILD environment, where `KORTIX_PUBLIC_*` /
@@ -42,5 +43,29 @@ describe('env-config module import', () => {
       stdout: 'pipe',
     });
     expect(proc.exitCode, new TextDecoder().decode(proc.stderr)).toBe(0);
+  });
+});
+
+describe('parseRuntimeEnv auth provider boundary', () => {
+  test('fresh Better Auth self-host does not require Supabase public env', () => {
+    expect(() =>
+      parseRuntimeEnv({
+        AUTH_PROVIDER: 'better_auth',
+        AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
+        BACKEND_URL: 'http://localhost:8008/v1',
+        APP_URL: 'http://localhost:3000',
+      }),
+    ).not.toThrow();
+  });
+
+  test('Supabase-backed modes still require Supabase public env', () => {
+    expect(() =>
+      parseRuntimeEnv({
+        AUTH_PROVIDER: 'supabase',
+        AUTH_DEPLOYMENT_MODE: 'dev',
+        BACKEND_URL: 'http://localhost:8008/v1',
+        APP_URL: 'http://localhost:3000',
+      }),
+    ).toThrow(/SUPABASE_URL/);
   });
 });
