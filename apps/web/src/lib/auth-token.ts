@@ -3,11 +3,12 @@
  *
  * Provides the browser auth seam for API/runtime requests.
  *
- * `getAuthToken()` is the unified getter: returns the Supabase JWT.
- * Use it anywhere you need to authenticate against the sandbox proxy.
+ * `getAuthToken()` is the unified getter for legacy bearer-mode callers. Fresh
+ * Better Auth self-host runs browser API calls in cookie mode, so it returns
+ * null and callers should send credentials instead.
  *
  * `getSupabaseAccessToken()` is kept for callers that specifically need the
- * Supabase JWT (e.g. platform API calls that go through Supabase auth).
+ * legacy Supabase JWT. It also returns null in Better Auth cookie mode.
  *
  * **Deduplication**: Multiple callers (SSE, health check, session fetch, etc.)
  * all call getSupabaseAccessToken() on page load simultaneously. Without
@@ -17,7 +18,8 @@
  *
  * **Caching**: The resolved token is cached for TOKEN_CACHE_TTL (30s). Within
  * that window, subsequent calls return instantly. After TTL, the next call
- * refreshes from Supabase.
+ * refreshes from Supabase. In Better Auth cookie mode, there is no browser
+ * bearer token to cache.
  */
 
 import { isFreshSelfHostBetterAuth } from '@/lib/auth/runtime';
@@ -54,7 +56,7 @@ function isBetterAuthCookieMode(): boolean {
 }
 
 /**
- * Get the current Supabase access token with caching + deduplication.
+ * Get the current legacy Supabase access token with caching + deduplication.
  *
  * Fast path: returns cached token if within TTL.
  * Slow path: deduplicates concurrent calls into a single auth roundtrip.
@@ -208,8 +210,8 @@ async function fetchToken(): Promise<string | null> {
 /**
  * Unified auth token getter.
  *
- * Returns the Supabase JWT. All requests go through kortix-api which
- * authenticates via Supabase JWT — no additional sandbox lock/key needed.
+ * Returns a legacy bearer token when the active browser mode has one. Fresh
+ * Better Auth self-host returns null and relies on cookies.
  */
 export async function getAuthToken(): Promise<string | null> {
   return getSupabaseAccessToken();
@@ -279,8 +281,8 @@ function buildAuthHeaders(
  * use-sandbox-connection. These auth injection points now go through this.
  *
  * Behavior:
- *   1. Gets the current auth token (Supabase JWT)
- *   2. Injects it as Bearer token on the request
+ *   1. Gets the current auth token, when browser mode exposes one
+ *   2. Injects it as Bearer token on the request, or sends cookies in Better Auth mode
  *   3. On 401: invalidates the token cache, gets fresh, retries once
  *
  * Options:

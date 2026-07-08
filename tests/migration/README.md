@@ -28,6 +28,15 @@ so the FK/RLS/grant DDL applies cleanly. The storage-bucket migration self-skips
 when the `storage` schema is absent. This tests DDL correctness, **not** RLS or
 JWT behaviour.
 
+Fresh Better Auth self-host uses the same bare-Postgres principle without
+GoTrue. When `KORTIX_AUTH_PROVIDER=better_auth` and
+`KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`, the migration runner installs
+intentional compatibility shims for `auth.users`, `auth.uid()`, `auth.role()`,
+`basejump.account_user`, and Supabase roles, skips Supabase-only `pg_net`, and
+applies repo-owned `better_auth.*` tables. The `auth`/`basejump` objects are
+compatibility only; Better Auth tables live in the `better_auth` namespace and
+are the fresh self-host identity/session store.
+
 > Unlike the old supabase/migrations flow, this needs host tooling (bun + a
 > workspace `pnpm install`) because node-pg-migrate runs on the host against the
 > container.
@@ -54,6 +63,16 @@ bash tests/migration/scripts/db-seed.sh    # load fixtures/*.sql
 bash tests/migration/scripts/db-reset.sh   # drop + re-apply (in-place)
 bash tests/migration/scripts/db-down.sh    # stop + remove container/volume
 ```
+
+For the generated self-host stack, the faster auth/bootstrap gate is:
+
+```bash
+bash apps/cli/scripts/self-host-e2e/schema-check.sh
+```
+
+That script validates the generated Postgres config, migrations,
+`/v1/setup/install-status`, `/v1/setup/bootstrap-owner`, and Better Auth cookie
+sign-in without sandbox provisioning.
 
 ## Config (env vars)
 

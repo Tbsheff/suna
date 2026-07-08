@@ -65,9 +65,28 @@ bootstrap does the equivalent automatically:
   (`KORTIX_AUTH_PROVIDER=better_auth` +
   `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`) does **not** wait for GoTrue.
   It installs explicit compatibility shims for `auth.users`, `auth.uid()`,
-  `auth.role()`, `basejump.account_user`, and Supabase roles, then applies the
-  repo-owned `better_auth.*` migration. Storage bucket inserts remain best-effort
-  and self-skip when Supabase Storage is absent.
+  `auth.role()`, `basejump.account_user`, and Supabase roles, skips
+  Supabase-only `pg_net` setup, then applies the repo-owned `better_auth.*`
+  migration. Storage bucket seed statements remain best-effort and self-skip
+  when Supabase Storage is absent.
+
+These fresh-self-host `auth`/`basejump`/role objects are compatibility shims for
+legacy baseline SQL and RLS references. They are not GoTrue, do not validate
+human sessions, and should not be used as the identity source for new code.
+Fresh human sessions are verified only through Better Auth in
+`KORTIX_AUTH_PROVIDER=better_auth` plus
+`KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`; Supabase-backed modes keep their
+legacy verifier until a separate cutover.
+
+Backups and restores must include both repo-owned namespaces:
+
+- `kortix.*` for product state.
+- `better_auth.*` for Better Auth users, sessions, linked accounts,
+  verification records, and JWT key material.
+
+Treat `better_auth.*` as owned by the checked-in `betterAuthAdapterSchema` and
+normal migration process. Do not let Better Auth mutate schema at runtime, and
+do not store Better Auth tables in the legacy `auth` schema.
 
 ---
 
@@ -140,7 +159,15 @@ For fresh Better Auth self-host
 (`KORTIX_AUTH_PROVIDER=better_auth` +
 `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`), the normal `up` path performs
 the same no-GoTrue compatibility bootstrap before applying migrations. Operators
-do not need a separate Supabase Auth service just to create `auth.users`.
+do not need a separate Supabase Auth service just to create `auth.users`, and
+normal Postgres installs do not need the Supabase `pg_net` extension.
+
+For cutovers from a legacy Supabase-backed self-host, back up before migration.
+Existing browser sessions are invalidated because Better Auth owns the new
+session cookie material. Password hash import, Supabase OAuth identity import,
+MFA factor import, SSO provider migration, mobile handoff, and Supabase Storage
+replacement are outside the fresh self-host migration path and need explicit
+follow-up plans.
 
 ### Preview branches share the dev database
 

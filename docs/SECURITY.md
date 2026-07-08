@@ -3,8 +3,9 @@
 This document describes the security posture, supported versions, and
 vulnerability disclosure process for the `suna-eks-migration` platform — the
 Kortix API running on EKS (prod `kortix-prod-eks` in eu-west-2, dev
-`kortix-dev-eks` in us-west-2), deployed via Argo CD GitOps, with Supabase as the
-external database.
+`kortix-dev-eks` in us-west-2), deployed via Argo CD GitOps. Managed and legacy
+deployments remain Supabase-backed until their cutover; fresh self-host uses
+normal Postgres plus Better Auth.
 
 ## Supported Versions
 
@@ -72,6 +73,42 @@ Please include affected version/commit, reproduction steps, impact, and any PoC.
 - **Network isolation** — EKS runs in an isolated VPC (`10.30.0.0/16`, 3 AZ),
   nodes in private subnets; the `ops.kortix.com` admin console is Cloudflare-
   Access gated with the ALB locked to Cloudflare IPs.
+
+## Auth, Sessions, and Credential Boundaries
+
+Kortix has multiple credential kinds. They are intentionally separate and must
+not be documented or implemented as interchangeable:
+
+- **Human web/API sessions** — fresh self-host verifies them through Better Auth
+  only when `KORTIX_AUTH_PROVIDER=better_auth` and
+  `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`. Browser API calls are
+  cookie-first with `credentials: include`; the web reads the public mode seam
+  from `KORTIX_PUBLIC_AUTH_PROVIDER` / `KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE` (or
+  `NEXT_PUBLIC_*`) and maps fresh Better Auth to SDK `browserAuthMode: "cookie"`.
+- **Legacy human sessions** — Supabase-backed managed/dev/legacy self-host modes
+  keep the Supabase verifier until an explicit cutover. Legacy Supabase JWTs are
+  rejected predictably in fresh Better Auth mode.
+- **PATs** — `kortix_pat_...` account/project credentials for CLI and API
+  clients. They remain Kortix-owned and hashed with `API_KEY_SECRET`; they are
+  not Better Auth API keys.
+- **Kortix API keys, service accounts, and sandbox tokens** — non-human
+  principals owned by Kortix IAM and token repositories. They do not become
+  Better Auth organizations or Better Auth API keys in this migration.
+- **Preview credentials** — signed opaque `kortix_preview_...` credentials minted
+  through `/v1/p/auth` and backed by `API_KEY_SECRET`. They are scoped to preview
+  proxy/iframe/WebSocket access and are not raw Supabase bearer tokens.
+
+Better Auth secrets (`BETTER_AUTH_SECRET`, trusted origins, cookie settings, and
+JWT/bearer toggles) follow ADR-004: encrypted dotenvx profiles for local dev,
+AWS Secrets Manager for deployed environments, and no plaintext secrets in git.
+Fresh self-host generated `.env` files live on the operator's machine and should
+be backed up or moved into the operator's secret manager.
+
+OAuth/social sign-in, magic links, MFA/AAL, SSO provider import, mobile auth
+handoff, and Supabase Storage replacement are deferred for fresh Better Auth
+self-host. Where the UI or API exposes those surfaces before their migration,
+they must be disabled or safe-deny with operational copy rather than silently
+falling back to Supabase.
 
 ## Security Controls Planned
 

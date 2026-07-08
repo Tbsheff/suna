@@ -87,6 +87,18 @@ pnpm --filter @kortix/web dev                                     # frontend (lo
 > `dotenvx-secrets` skill. For isolated parallel instances (own ports + Supabase
 > project), use `pnpm worktree` (the `worktree` skill).
 
+Auth mode matters when switching between managed dev and fresh self-host:
+
+- Managed/dev/legacy profiles stay Supabase-backed unless deliberately cut over.
+- Fresh self-host uses `KORTIX_AUTH_PROVIDER=better_auth` and
+  `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`.
+- The web receives only the public seam
+  `KORTIX_PUBLIC_AUTH_PROVIDER` / `KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE` (or
+  matching `NEXT_PUBLIC_*`) and uses cookie mode for Better Auth browser calls.
+- Do not add plaintext Better Auth secrets to tracked env files; use dotenvx for
+  repo profiles and the generated self-host `.env` or an external secret manager
+  for operator-owned installs.
+
 ---
 
 ## 4. Get EKS access

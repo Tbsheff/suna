@@ -4,7 +4,8 @@
  * Provides API endpoints for managing .env configuration and
  * system status after the initial wizard setup. Mounted at /v1/setup/*.
  *
- * Auth: All routes require Supabase JWT except /install-status (public).
+ * Auth: Setup probes and owner bootstrap are public; other setup routes use the
+ * current human auth verifier for the active provider mode.
  */
 
 import { createRoute, z } from '@hono/zod-openapi';
@@ -33,8 +34,8 @@ const BETTER_AUTH_OWNER_BOOTSTRAP_LOCK_KEY = 'kortix.better_auth_owner_bootstrap
 export const setupApp = makeOpenApiApp<AppEnv>();
 
 // ─── Auth ───────────────────────────────────────────────────────────────────
-// All setup routes require Supabase JWT auth EXCEPT /install-status which must
-// remain public (the installer/login page calls it before any user exists).
+// Install status, sandbox provider status, and first-owner bootstrap must remain
+// public because the installer/login page calls them before any user exists.
 setupApp.use('/*', async (c, next) => {
   // Allow public routes without auth
   if (
@@ -44,7 +45,9 @@ setupApp.use('/*', async (c, next) => {
   ) {
     return next();
   }
-  // Everything else requires a valid Supabase JWT
+  // Everything else uses the current human auth middleware. Fresh Better Auth
+  // owner bootstrap is public above; legacy Supabase-backed setup still routes
+  // through the existing Supabase-compatible middleware here.
   return supabaseAuth(c, next);
 });
 

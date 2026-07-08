@@ -12,12 +12,21 @@ Stack: TypeScript/Hono on Bun (`apps/api`), Drizzle→Postgres (`kortix` schema)
 
 - `$API` = `<host>/v1` (local `http://localhost:13738/v1`, cloud `https://api.kortix.com/v1`). **Every route is `/v1`-prefixed.** Two unprefixed health routes exist (`/health`, `/v1/health`).
 - `$WEB` = dashboard origin (`api.` stripped from host; localhost→`:3000`/`:13737`).
-- Auth header: `Authorization: Bearer <token>`. Token types:
-  - **JWT** — Supabase user JWT (humans). Verified locally via JWKS.
+- Auth header: `Authorization: Bearer <token>`. Principal kinds match
+  `AUTH_PRINCIPAL_KINDS` in `apps/api/src/auth/principal.ts`:
+  - **HUMAN** — provider-backed user session. Fresh self-host uses Better Auth
+    cookies and may mint an API-compatible PAT for tests; Supabase-backed modes
+    still accept Supabase user JWTs until cutover.
   - **PAT** — `kortix_pat_…` CLI personal access token (`account_tokens`). Carries real `userId`. May be **project-scoped** (`projectId` set).
   - **APIKEY** — `kortix_` / `kortix_sb_` (`api_keys`). Account/sandbox identity; `accountId→userId` mapped. Used by sandbox→router (search/LLM/proxy).
-  - **COOKIE** — `__preview_session`, scoped `/v1/p/`, 1h.
-- Auth middlewares: `supabaseAuth` (JWT or PAT) on `/v1/accounts/*`, `/v1/projects/*`, `/v1/platform/api-keys`. `combinedAuth` (JWT|token|PAT|cookie|`X-Kortix-Token`|`?token=`) on `/v1/p/*`, `/v1/servers/*`, `/v1/tunnel/*`, `/v1/deployments/*`. `apiKeyAuth` (kortix_ only) on `/v1/router/*`. `requireAdmin` (platform role) on `/v1/ops/*`. Webhooks = HMAC, no auth middleware.
+  - **PREVIEW** — signed opaque `kortix_preview_...` credential or
+    `__preview_session`, scoped to `/v1/p/` preview proxy flows.
+- Auth middlewares: provider-neutral human/PAT auth on `/v1/accounts/*`,
+  `/v1/projects/*`, `/v1/platform/api-keys`; combined auth
+  (human|PAT|API key|preview cookie|`X-Kortix-Token`|`?token=`) on `/v1/p/*`,
+  `/v1/servers/*`, `/v1/tunnel/*`, `/v1/deployments/*`; `apiKeyAuth`
+  (`kortix_` only) on `/v1/router/*`; `requireAdmin` (platform role) on
+  `/v1/ops/*`. Webhooks = HMAC, no auth middleware.
 - Project authz gate `loadProjectForUser(c, id, level)`: `read`→`PROJECT_READ` (any project role), `write`→`PROJECT_WRITE` (editor/manager), `manage`→`PROJECT_DELETE` (manager only). Account owner/admin get implicit `manager` on every project.
 
 ### Principals (fixtures every run must provision)
@@ -42,7 +51,7 @@ Stack: TypeScript/Hono on Bun (`apps/api`), Drizzle→Postgres (`kortix` schema)
 
 `SYS-1` `GET /health` · `GET /v1/health` → 200 `{status:"ok",service:"kortix-api"}`.
 `SYS-2` `GET /v1/system/status` → maintenance/banner stub. `POST /v1/prewarm` → `{success:true}`.
-`SYS-3` `GET /v1/user-roles` (`supabaseAuth`) → `{isAdmin, role}` (platform role).
+`SYS-3` `GET /v1/user-roles` (human/PAT auth) → `{isAdmin, role}` (platform role).
 `SYS-4` `GET /v1/router/health` → router health (no auth).
 `SYS-5` 404 shape — `GET /v1/nonexistent` → `{error:true,message:"Not found",status:404}`. Every state-changing `/v1/*` passes `auditStateChangingRequest`.
 `SYS-6` `GET /v1/system/maintenance` → public read of the maintenance config (banner + maintenance page); default `{level:"none",…}`. Write is admin-only (`ADM-6`).
@@ -90,7 +99,7 @@ The single flow that, if green, proves the platform end-to-end. Each substep lin
 `ACC-1` `GET /access/signup-status` → 200 `{open|waitlist}`.
 `ACC-2` `POST /access/check-email {email}` → 200 allowed/blocked.
 `ACC-3` `POST /access/request-access {email,…}` → 200 waitlisted.
-`ACC-4` (self-hosted only, `isLocal()`) `GET /setup/install-status` + `GET /setup/sandbox-providers` → public; `POST /setup/bootstrap-owner` → first owner; `GET /setup/status|health|setup-status`; `GET/POST /setup/setup-wizard-step`, `POST /setup/setup-complete`. Cloud → routes 404.
+`ACC-4` (self-hosted only, `isLocal()`) `GET /setup/install-status` + `GET /setup/sandbox-providers` → public; `POST /setup/bootstrap-owner` → first owner; `GET /setup/status|health|setup-status`; `GET/POST /setup/setup-wizard-step`, `POST /setup/setup-complete`. Fresh Better Auth self-host creates the first user through the server Better Auth runtime and reports installed only after the matching Kortix personal owner/member state exists. Legacy Supabase-backed modes preserve the Supabase admin bootstrap. Recoverable partial states retry with the existing owner email when a bootstrap-created Better Auth admin user lacks the Kortix account, or recreate a missing Better Auth user from an orphan Kortix owner; non-admin or mismatched partial states require manual inspection. Cloud → routes 404.
 
 ---
 
@@ -147,7 +156,7 @@ Group/role/policy-writing and SSO/SCIM-writing routes are ALSO gated behind `req
 ### Engine semantics (assert via behavior, not endpoints)
 `IAM-9` **super-admin bypass** — the account creator is super-admin; their effective probe (`…/members/:userId/effective`) is `allowed:true reason:super_admin` for every action (account-write, project.create, and any project action on any/unknown project) regardless of policies or project membership. A revoked-super-admin owner still passes via `account_role`/`project_role`, never `super_admin`. Asserted via the effective endpoint.
 `IAM-10` **no deny precedence** — V2 has NO deny rules (engine: "No deny precedence"; access is allow-by-role only, max-role-wins across direct+group sources). There is no constructible allow+deny conflict via real routes. Closest assertion: stack a low (viewer) direct role and a high (manager) group grant on the same project — effective `project.delete` is `allowed:true` (max wins, never denied by the lower grant). NOTE: classic deny-wins is unverifiable black-box because the feature does not exist.
-`IAM-11` **PATs inherit the minter (no token-only policy eval)** — V2 has no per-token policies; a PAT carries no narrowing policy set, it only optionally binds to one project (`account_tokens.project_id`). An unscoped account PAT's effective access equals its minter's (owner → super-admin set). Asserted by exercising the same `…/effective` reads as the JWT owner. NOTE: per-token policy evaluation is unverifiable black-box because the feature does not exist; project-bound-PAT scope narrowing is covered indirectly by the token/scope flows, not here.
+`IAM-11` **PATs inherit the minter (no token-only policy eval)** — V2 has no per-token policies; a PAT carries no narrowing policy set, it only optionally binds to one project (`account_tokens.project_id`). An unscoped account PAT's effective access equals its minter's (owner → super-admin set). Asserted by exercising the same `…/effective` reads as the authenticated owner. NOTE: per-token policy evaluation is unverifiable black-box because the feature does not exist; project-bound-PAT scope narrowing is covered indirectly by the token/scope flows, not here.
 `IAM-12` **legacy role bridge** — `account_role` maps to the V2 action set: a plain `member` gets account-reads only — `account.read` allowed but `account.write`/`project.create` denied (`reason:account_role_insufficient`), and a project action on a project they're not on is denied (`reason:no_project_membership`), so they cannot reach all projects. owner/admin → Administrator-level set (`account.write` allowed; implicit Manager on every project). Asserted via the effective endpoint.
 `IAM-13` **scope match** — a project group-grant matches only its own project. Grant a group Manager on project A; a member of that group probed with `resourceType=project&resourceId=A` → `project.delete` allowed (`reason:project_role`); the same probe against project B (no grant) → denied (`reason:no_project_membership`). Asserted via the effective endpoint with/without the matching `resourceId`.
 `IAM-25` Custom roles/action catalog: `GET …/iam/actions`, `GET/POST/PATCH/DELETE …/iam/roles`, `GET/PUT …/iam/roles/:roleId/permissions`, `GET …/usage`. Invalid role key → 400; built-in role permission edit/delete → 400.
@@ -223,7 +232,7 @@ DB `project_sessions` (`status queued|branching|provisioning|running|stopped|fai
 
 All under `/p/:sandboxId/:port/*` (`combinedAuth` + rate-limit). `:sandboxId` = `external_id` (Daytona) / container name (local). `:port` = `8000` for OpenCode. Auth via header / `X-Kortix-Token` / `?token=` / `__preview_session` cookie.
 
-`PRX-1` `POST /p/auth` (JWT or token) → 200 sets `__preview_session` cookie (1h). Invalid token → 401.
+`PRX-1` `POST /p/auth` (human session, PAT, or token) → 200 sets a scoped preview credential/cookie (1h). Fresh Better Auth mints signed opaque `kortix_preview_...` credentials using `API_KEY_SECRET`; invalid token → 401.
 `PRX-2` `POST /p/share` → `combinedAuth` → 201 share link; `GET /p/share` → list; `DELETE /p/share/:token` → revoke. Shared link grants scoped preview access.
 `RUN-1` `POST /p/<sbx>/8000/session` → create OpenCode conversation → returns `{id}`.
 `RUN-2` `POST /p/<sbx>/8000/session/<ocId>/prompt_async {parts:[{type:text,text}]}` → **204** (async; agent runs in background).
@@ -345,7 +354,7 @@ GitHub is **outbound only** (repo create, Contents API commits, installation-tok
 `GH-1` `GET /projects/github/installation?account_id=` → `ACCOUNT_WRITE` → 200; if none → returns `install_url` (`github.com/apps/<slug>/installations/new?state=<hmac>`), state row TTL 30min.
 `GH-2` user installs on GitHub → redirect → `$WEB/github/setup?installation_id=&state=&setup_action=install` → `POST /projects/github/installation {state,installation_id}` → verify HMAC + iat window + one-time nonce consume → fetch real owner via `GET api.github.com/app/installations/{id}` → upsert `account_github_installations`.
 `GH-3` `DELETE /projects/github/installation?account_id=` → `ACCOUNT_WRITE` → disconnect. `setup_action=uninstall` → frontend "removed".
-`GH-4` Supabase GitHub OAuth popup (user PAT, distinct from App) — `signInWithOAuth(github, scopes 'repo read:user')`, `provider_token` posted back to opener.
+`GH-4` legacy Supabase-backed GitHub OAuth popup (user PAT, distinct from App) — `signInWithOAuth(github, scopes 'repo read:user')`, `provider_token` posted back to opener. Fresh Better Auth self-host has social OAuth disabled until a separate OAuth migration.
 `GH-5` git transport resolution (`resolveProjectGitAuth`): freestyle-managed (mint scoped push token) / GitHub App (fresh installation token) / `project_secret` token / server PAT / none.
 `GH-6` `PUT /projects/:id/git-credential` (BYO) → `manage` → set git auth secret; already server-managed → 409.
 `GH-7` `POST /projects/:id/git-token` → mint fresh Freestyle push token; **409 for BYO**; 503 if Freestyle unconfigured.
@@ -409,7 +418,7 @@ DB `project_secrets` (AES-256-GCM, key bound to `projectId`, unique `(project_id
 
 ### Platform API keys
 `PLT-1` `GET /platform/` → `{ok:true,message:"platform"}` (public). `GET /platform/sandbox/version[/latest|/all|/changelog]` (public).
-`PLT-2` **sandbox-scoped** API keys (`platform/routes/api-keys.ts`): `GET/POST /platform/api-keys` (sandbox_id required — query for GET, body for POST; `requireSandboxAccess`) · `PATCH /platform/api-keys/:keyId/revoke` · `DELETE /platform/api-keys/:keyId` · `POST …/:keyId/regenerate` (`type:'sandbox'` keys only) (`supabaseAuth`). ANON → 401; missing/non-UUID sandbox_id → 400; unknown sandbox → 404; unknown keyId → 404. (Not account-level keys — every route hinges on a sandbox.)
+`PLT-2` **sandbox-scoped** API keys (`platform/routes/api-keys.ts`): `GET/POST /platform/api-keys` (sandbox_id required — query for GET, body for POST; `requireSandboxAccess`) · `PATCH /platform/api-keys/:keyId/revoke` · `DELETE /platform/api-keys/:keyId` · `POST …/:keyId/regenerate` (`type:'sandbox'` keys only) (human/PAT auth). ANON → 401; missing/non-UUID sandbox_id → 400; unknown sandbox → 404; unknown keyId → 404. (Not account-level keys — every route hinges on a sandbox.)
 
 ### OAuth2 provider (Kortix as IdP for CLI/MCP/tunnel)
 `OAU-1` `GET /oauth/authorize` (public) → redirect to consent.
@@ -437,13 +446,13 @@ DB `project_secrets` (AES-256-GCM, key bound to `projectId`, unique `(project_id
 `OPS-1` `GET /ops/overview` → `requireAdmin` (platform admin/super_admin) → 200; non-admin → 403.
 
 ### Admin console API (platform admin)
-The `/v1/admin/api/*` surface backs `apps/web/src/app/admin/` — all guarded by `supabaseAuth` + `requireAdmin` (platform admin/super_admin): ANON → 401, authed non-admin → 403. The 200 happy paths run when a platform-admin token is provided (`KE2E_ADMIN_TOKEN`, capability `admin`).
+The `/v1/admin/api/*` surface backs `apps/web/src/app/admin/` — all guarded by human/PAT auth + `requireAdmin` (platform admin/super_admin): ANON → 401, authed non-admin → 403. The 200 happy paths run when a platform-admin token is provided (`KE2E_ADMIN_TOKEN`, capability `admin`).
 `ADM-1` `GET /v1/admin/api/accounts` → paged account list (search/tier/balance filters) → 200; non-admin → 403.
 `ADM-2` `GET /v1/admin/api/accounts/:id/users` → the account's member users → 200; non-admin → 403.
 `ADM-3` `GET /v1/admin/api/accounts/:id/ledger` → the account's credit ledger → 200; non-admin → 403.
 `ADM-4` `POST /v1/admin/api/accounts/:id/credits {amount,description?,isExpiring?}` → grant credits → 200 `{ok:true,balance}`; non-positive amount → 400; non-admin → 403.
 `ADM-5` `POST /v1/admin/api/accounts/:id/credits/debit {amount,description?}` → debit credits → 200 `{ok:true,balance}`; non-positive amount → 400; non-admin → 403.
-`ADM-6` `PUT /v1/system/maintenance` (`supabaseAuth`, handler does admin check) → update maintenance config → 200; non-admin → 403; ANON → 401.
+`ADM-6` `PUT /v1/system/maintenance` (human/PAT auth, handler does admin check) → update maintenance config → 200; non-admin → 403; ANON → 401.
 
 ---
 
@@ -452,7 +461,7 @@ The `/v1/admin/api/*` surface backs `apps/web/src/app/admin/` — all guarded by
 Run these against representative endpoints from each domain.
 
 `SEC-A` `ANON` (no header) on any protected route → 401.
-`SEC-B` malformed/expired JWT → 401; revoked PAT/api-key → 401.
+`SEC-B` malformed/expired human credential → 401; revoked PAT/api-key → 401.
 `SEC-C` `NONMEMBER` on `GET/PATCH/DELETE /accounts/:id`, `/projects/:id` → 403/404.
 `SEC-D` project-scoped PAT: allowed only on its bound project + `/accounts/me`; **every other surface → 403** (cross-project, `/accounts/*`, project-list, router/billing/channels/etc.).
 `SEC-E` 404 shape — `GET /v1/nonexistent` → `{error:true,message:"Not found",status:404}`.
@@ -549,9 +558,9 @@ Scale: ~500 exported symbols / ~520 route handlers in `apps/api/src` — a tract
 
 ## 24. Connectors (executor)
 
-`CONN-1` `GET /executor/connectors` → executor-principal (sandbox KORTIX_TOKEN) route; user JWT + `ANON` → 401 (200 path exercised in-sandbox).
+`CONN-1` `GET /executor/connectors` → executor-principal (sandbox KORTIX_TOKEN) route; human credential + `ANON` → 401 (200 path exercised in-sandbox).
 `CONN-2` `GET /executor/projects/:id/connectors` → project admin → 200; `NONMEMBER` → 403.
-`CONN-3` `POST /executor/call {connector,action,args}` → executor-principal route; user JWT + `ANON` → 401.
+`CONN-3` `POST /executor/call {connector,action,args}` → executor-principal route; human credential + `ANON` → 401.
 `CONN-4` `POST /executor/projects/:id/connectors/sync` → admin → 200 (re-materialize from kortix.yaml).
 `CONN-5` `GET /executor/projects/:id/policies` → admin → 200; `PUT …/policies {policies[]}` → admin → 200.
 `CONN-7` `PUT /executor/projects/:id/connectors/:slug/credential` → missing value → 400.
@@ -565,9 +574,9 @@ Scale: ~500 exported symbols / ~520 route handlers in `apps/api/src` — a tract
 
 ## 25. Parallel-authored domains (git/platform/iam/channels/queue/servers/audit/scim)
 
-`GH-9` `GET /git/:project/info/refs` · `POST …/git-upload-pack` · `POST …/git-receive-pack` → smart-HTTP proxy, git token auth (not JWT); bad/no token → 401/502.
-`GH-10` `GET /git/:project/info/refs` → user JWT is not a git token → 401/403; NONMEMBER → 401/403/404.
-`GH-11` `GET /projects/:id/git/clone-credential` → runtime tokens only; ANON → 401, user JWT/account-PAT → 403.
+`GH-9` `GET /git/:project/info/refs` · `POST …/git-upload-pack` · `POST …/git-receive-pack` → smart-HTTP proxy, git token auth (not human auth); bad/no token → 401/502.
+`GH-10` `GET /git/:project/info/refs` → human credentials are not git tokens → 401/403; NONMEMBER → 401/403/404.
+`GH-11` `GET /projects/:id/git/clone-credential` → runtime tokens only; ANON → 401, human/account-PAT → 403.
 `GH-12` `POST /projects/:id/git/collaborators` → missing username → 400; non-managed → 409; no install → 502.
 `GH-13` `GET /projects/github/repositories` → PROJECT_CREATE; no App install → 409 install_url.
 `GH-14` `POST /projects/create-repo` → PROJECT_CREATE; missing name → 400; no install → 409/503.
@@ -581,7 +590,7 @@ Scale: ~500 exported symbols / ~520 route handlers in `apps/api/src` — a tract
 `IAM-14` `GET …/iam/groups/:gid/project-grants` → 200; unknown → 404; NONMEMBER → 403.
 `IAM-15` `POST …/iam/members/:userId/effective:batch` → 200; non-array → 400.
 `IAM-16` `GET …/iam/members/:userId/project-access` → 200; NONMEMBER → 403.
-`IAM-17` `GET/PATCH …/iam/mfa-required` (+ /preview) → enable w/o MFA → 409 lockout; NONMEMBER → 403.
+`IAM-17` `GET/PATCH …/iam/mfa-required` (+ /preview) → enable w/o MFA → 409 lockout; NONMEMBER → 403. Fresh Better Auth self-host has MFA/AAL unavailable until a later MFA implementation, so MFA-gated actions safe-deny.
 `IAM-18` `GET/PATCH …/iam/pat-policy` → 200; >2yr → 400; null clears.
 `IAM-19` `GET/PATCH …/iam/session-policy` → 200; >10080m → 400; null clears.
 `IAM-20` `GET …/iam/sessions` · `POST …/sessions/:sid/revoke` → unknown → 404; NONMEMBER → 403.
@@ -608,8 +617,8 @@ Scale: ~500 exported symbols / ~520 route handlers in `apps/api/src` — a tract
 `AUD-2` `GET /accounts/:id/audit/export` → 200 (CSV/JSONL); bad format → 400; NONMEMBER → 403.
 `AUD-3` `GET /accounts/:id/audit/webhooks` → 200; NONMEMBER → 403.
 `AUD-4` `POST`/`PATCH`/`DELETE /accounts/:id/audit/webhooks[/:id]` → 201 secret-once; bad url → 400; unknown → 404; delete 200.
-`SCIM-1` `GET /scim/v2/accounts/:id/ServiceProviderConfig` → SCIM bearer 200; OWNER JWT/no bearer → 401.
-`SCIM-2` `GET/POST /scim/v2/accounts/:id/Users` · `GET/PATCH/DELETE …/:userId` → ListResponse; missing userName → 400; idempotent deletes 204; OWNER JWT → 401.
+`SCIM-1` `GET /scim/v2/accounts/:id/ServiceProviderConfig` → SCIM bearer 200; owner human credential/no bearer → 401. Fresh Better Auth self-host SSO/SCIM import is deferred.
+`SCIM-2` `GET/POST /scim/v2/accounts/:id/Users` · `GET/PATCH/DELETE …/:userId` → ListResponse; missing userName → 400; idempotent deletes 204; owner human credential → 401.
 `SCIM-3` `GET/POST /scim/v2/accounts/:id/Groups` · `GET/PATCH/DELETE …/:groupId` → list; missing displayName → 400; create 201.
 `SCIM-4` `GET …/ServiceProviderConfig` cross-tenant SCIM token → 403; garbage bearer → 401.
 

@@ -9,6 +9,13 @@ How to connect a Microsoft Entra ID (Azure AD) tenant to a Kortix account so tha
 This is the setup an enterprise (e.g. essentia-inc.com) runs once. Everything is
 account-scoped and gated on the `sso` entitlement.
 
+> Fresh Better Auth self-host status: SAML SSO and SCIM provider import are
+> deferred for the Better Auth runtime. The instructions below apply to
+> Supabase-backed managed/dev/legacy deployments until the separate Better Auth
+> SSO slice ships. Fresh self-host operators should keep SSO disabled; password
+> Better Auth sessions plus Kortix PAT/API-key/service/sandbox credentials are
+> the supported auth surfaces today.
+
 ---
 
 ## How the model works (read this first)
@@ -47,8 +54,10 @@ revoke; grants that ride a fresh login are immediate.
 - **Account owner or admin** on the Kortix side (these are account-scoped IAM
   actions).
 - **Global Administrator / Application Administrator** on the Entra side.
-- Access to your Kortix control plane's **Supabase project** (SAML metadata is
-  registered with Supabase Auth, which validates assertions — see Part A).
+- Access to your Kortix control plane's **Supabase project** for Supabase-backed
+  deployments (SAML metadata is registered with Supabase Auth, which validates
+  assertions — see Part A). Fresh Better Auth self-host does not support this
+  setup yet.
 
 Kortix API base below is written as `https://<api>` and all admin calls use a
 Kortix account bearer (owner/admin JWT or PAT).
@@ -57,8 +66,10 @@ Kortix account bearer (owner/admin JWT or PAT).
 
 ## Part A — SAML single sign-on
 
-Kortix delegates SAML assertion validation to Supabase Auth, so the IdP metadata
-is registered **with Supabase**, and Kortix stores the resulting provider id.
+In Supabase-backed deployments, Kortix delegates SAML assertion validation to
+Supabase Auth, so the IdP metadata is registered **with Supabase**, and Kortix
+stores the resulting provider id. Fresh Better Auth self-host should not follow
+this path; wait for the Better Auth SSO implementation.
 
 1. **In Entra**: create an **Enterprise Application** → *Single sign-on* → **SAML**.
    - **Identifier (Entity ID)** and **Reply URL (ACS)**: use the values from your

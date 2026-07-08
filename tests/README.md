@@ -92,7 +92,16 @@ pnpm --filter @kortix/tests test:shell:vps               # VPS checks
 | `E2E_OWNER_PASSWORD` | `e2e-testpass-123` | Test owner password |
 | `E2E_BASE_URL` | `http://localhost:13737` | Frontend URL |
 | `E2E_API_URL` | `http://localhost:13738/v1` | API URL |
-| `E2E_SUPABASE_URL` | `http://localhost:13740` | Supabase URL |
+| `E2E_AUTH_PROVIDER` | `better_auth` | Use fresh Better Auth fixtures; set `supabase` only for legacy Supabase-backed targets |
+| `E2E_DATABASE_URL` | unset | Required for Better Auth test user cleanup |
+| `E2E_SUPABASE_URL` | `http://localhost:13740` | Legacy Supabase URL, used only when `E2E_AUTH_PROVIDER=supabase` |
+
+The newer `ke2e` API suite uses the same model with `KE2E_*` names:
+`KE2E_AUTH_PROVIDER` defaults to Better Auth, `KE2E_AUTH_PROVIDER=supabase`
+selects the legacy Supabase admin/password-grant path, and
+`KE2E_DATABASE_URL` is required before Better Auth auth'd runs provision users.
+Cookie sign-in may mint a Kortix PAT so API-style tests still send a bearer
+credential while the browser runtime remains cookie-first.
 
 ## Note on Unit Tests
 

@@ -70,6 +70,26 @@ pnpm --filter <name> test    # one package, e.g. pnpm --filter @kortix/shared te
   `apps/web/bunfig.toml`) that scrubs `encrypted:` placeholders and supplies safe `NEXT_PUBLIC_*`
   test config, so env-validated modules import cleanly without secrets.
 
+### Auth fixtures
+
+The cross-cutting `ke2e` fixtures default to the fresh Better Auth path. They
+create users through Better Auth HTTP endpoints, sign in with cookies, and may
+mint a Kortix PAT from that cookie when an API-style bearer credential is needed.
+Better Auth cleanup is database-backed and requires `KE2E_DATABASE_URL` or
+`E2E_DATABASE_URL` before auth'd fixtures provision users, so synthetic
+`better_auth.*`, personal-account, and PAT rows are removed after the run.
+
+Legacy Supabase admin/token fixtures are opt-in only:
+
+```bash
+KE2E_AUTH_PROVIDER=supabase
+```
+
+Use that mode for Supabase-backed managed/dev/legacy targets that have
+`KE2E_SUPABASE_URL`, `KE2E_SUPABASE_ANON_KEY`, and
+`KE2E_SUPABASE_SERVICE_ROLE_KEY`. Fresh Better Auth self-host should keep
+`KE2E_AUTH_PROVIDER` unset or set it to `better_auth`.
+
 CI runs these on every PR via **`.github/workflows/package-tests.yml`** (pnpm-store cached). The
 `kortix-api` suite runs there only when `DOTENV_PRIVATE_KEY` is configured for the context.
 

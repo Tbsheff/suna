@@ -68,6 +68,7 @@ or run `kortix ship` to create the cloud project and push in one step.
 ```sh
 pnpm install
 ./bin/kortix --help
+./bin/kortix self-host init
 ./bin/kortix self-host start
 ./bin/kortix self-host configure
 ./bin/kortix self-host env set PUBLIC_URL=https://kortix.example.com API_PUBLIC_URL=https://api.example.com
@@ -76,8 +77,56 @@ pnpm install
 ./bin/kortix hosts use cloud
 ```
 
-`self-host start` creates a Postgres + Better Auth config when needed. Fresh
-configs do not run Supabase Auth, PostgREST, or Kong; they start with sandbox
-providers disabled so auth/account setup can be smoke-tested without Daytona
-credentials. Run `self-host configure` later to enable Daytona, Freestyle,
-GitHub, and Pipedream.
+`self-host init` writes a fresh Postgres + Better Auth runtime. It generates
+`docker-compose.yml`, `.env`, and `bootstrap/init.sql` with:
+
+- `KORTIX_AUTH_PROVIDER=better_auth`
+- `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`
+- `KORTIX_PUBLIC_AUTH_PROVIDER=better_auth`
+- `KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE=fresh_self_host`
+- `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`
+- `BETTER_AUTH_COOKIE_DOMAIN`, `BETTER_AUTH_COOKIE_SAME_SITE`,
+  `BETTER_AUTH_COOKIE_SECURE`
+- `BETTER_AUTH_EXPOSED_HEADERS`
+- `BETTER_AUTH_BEARER_ENABLED`, `BETTER_AUTH_JWT_ENABLED`
+- `BETTER_AUTH_USER_ID_FORMAT=uuid`
+- `BETTER_AUTH_BROWSER_API_AUTH_MODE=cookie`
+- `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE=opaque_preview_session`
+- `API_KEY_SECRET`, reused for PAT/API-key hashing and signed opaque
+  `kortix_preview_...` preview credentials
+
+Fresh configs do not run Supabase Auth, PostgREST, or Kong. They start with
+`ALLOWED_SANDBOX_PROVIDERS=none`, so `/v1/setup/install-status`,
+`/v1/setup/bootstrap-owner`, Better Auth cookie sign-in, `/v1/accounts`, and
+`/v1/projects` can be smoke-tested without Daytona credentials. Sandbox-backed
+session creation stays unavailable until configured and returns
+`SANDBOX_PROVIDERS_UNAVAILABLE` with HTTP 503.
+
+Run `self-host configure` later to enable Daytona, Freestyle, GitHub, and
+Pipedream. Providing a Daytona key switches sandbox provisioning from auth-only
+to `ALLOWED_SANDBOX_PROVIDERS=daytona`.
+
+Legacy Supabase self-host instances are deliberately refused by mutating
+commands. Create a fresh Better Auth instance or run an explicit migration flow;
+the CLI will not rewrite a detected Supabase Auth/Kong/PostgREST topology in
+place.
+
+Useful smoke gates:
+
+```sh
+bash apps/cli/scripts/self-host-e2e/run.sh --auth-only
+bash apps/cli/scripts/self-host-e2e/schema-check.sh
+bash apps/cli/scripts/self-host-e2e/run.sh
+```
+
+The auth-only run covers install status, owner bootstrap, Better Auth cookie
+sign-in, accounts, projects, and the expected sandbox-disabled 503. The
+schema-check script validates generated Postgres/migration/bootstrap behavior
+without sandbox provisioning.
+
+Owner bootstrap recovery is deliberately narrow. Retry with the same owner email
+if a bootstrap-created Better Auth admin user exists but the Kortix personal
+account/member row is missing. Retry also recreates a missing Better Auth user
+from an orphan Kortix personal owner. Stop and inspect manually for non-admin
+Better Auth users, mismatched emails, or multiple partial owners; the bootstrap
+endpoint refuses to guess in those states.

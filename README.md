@@ -104,7 +104,42 @@ kortix self-host start
 kortix hosts use selfhost  # ↔  kortix hosts use cloud
 ```
 
-The first interactive setup asks only for the integration credentials that unlock managed git, GitHub access, and Pipedream connectors — ports, local URLs, keys and Docker Compose defaults are generated for you.
+Fresh self-host installs use normal Postgres plus Better Auth. The generated
+Compose file does **not** include Supabase Auth, PostgREST, or Kong. The CLI
+generates the auth mode (`KORTIX_AUTH_PROVIDER=better_auth`,
+`KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`), Better Auth URL/secret/trusted
+origin/cookie settings, the public web auth mode
+(`KORTIX_PUBLIC_AUTH_PROVIDER` / `KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE`), and the
+existing `API_KEY_SECRET` used for API keys and signed opaque
+`kortix_preview_...` preview credentials.
+
+The default generated stack is auth-only:
+
+```bash
+kortix self-host init
+kortix self-host start
+
+# later, when agent sandboxes should run:
+kortix self-host configure
+```
+
+`ALLOWED_SANDBOX_PROVIDERS=none` lets the API, Better Auth, owner bootstrap,
+accounts, and projects smoke-test without Daytona credentials. Sandbox-dependent
+endpoints return `SANDBOX_PROVIDERS_UNAVAILABLE` with HTTP 503 until you run
+`kortix self-host configure` and provide a sandbox provider key.
+
+Bootstrap the first owner from the setup screen or `POST
+/v1/setup/bootstrap-owner`. Fresh Better Auth mode creates the owner through the
+server Better Auth runtime and the install status is complete only after the
+matching Kortix personal owner/member state exists. Legacy Supabase-backed modes
+keep their existing Supabase admin bootstrap until an explicit cutover.
+
+Existing Supabase self-host instances are not rewritten in place. Back up first,
+create a fresh Better Auth instance, and plan for all browser sessions to be
+invalidated during cutover. Password hashes, Supabase OAuth identities, MFA
+factors, SSO providers, mobile handoff, and Supabase Storage replacement are
+separate migration slices; fresh self-host currently supports password Better
+Auth web/API sessions plus PAT/API-key/service/sandbox/preview credentials.
 
 Managed hosting is **[Kortix Cloud](https://kortix.com)**.
 

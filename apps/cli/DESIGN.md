@@ -112,6 +112,48 @@ Backend additions needed:
 Pattern can clone the project-level OAuth device flow already in
 `projects/index.ts:1874-1990` — same idea, different scope.
 
+### 2.4 Self-host auth mode
+
+Fresh self-host is an explicit provider/deployment mode, not an implicit absence
+of Supabase:
+
+```env
+KORTIX_AUTH_PROVIDER=better_auth
+KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host
+KORTIX_PUBLIC_AUTH_PROVIDER=better_auth
+KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE=fresh_self_host
+```
+
+The backend auth env is private server config. The web auth env is a public seam:
+the browser reads `KORTIX_PUBLIC_AUTH_PROVIDER` /
+`KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE` (or the matching `NEXT_PUBLIC_*` values)
+and fresh Better Auth maps to SDK `browserAuthMode: "cookie"`. Browser API calls
+use cookies with credentials included. Bearer/JWT material is for SDK/CLI/API
+interop, not the default web session storage model.
+
+Fresh `kortix self-host init` generates Better Auth server env:
+`BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`,
+`BETTER_AUTH_COOKIE_DOMAIN`, `BETTER_AUTH_COOKIE_SAME_SITE`,
+`BETTER_AUTH_COOKIE_SECURE`, `BETTER_AUTH_EXPOSED_HEADERS`,
+`BETTER_AUTH_BEARER_ENABLED`, `BETTER_AUTH_JWT_ENABLED`,
+`BETTER_AUTH_USER_ID_FORMAT=uuid`, `BETTER_AUTH_BROWSER_API_AUTH_MODE=cookie`,
+and `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE=opaque_preview_session`.
+`API_KEY_SECRET` remains the signing/hash secret for Kortix PATs, API keys, and
+signed opaque `kortix_preview_...` preview credentials.
+
+Auth-only is a first-class generated state. `ALLOWED_SANDBOX_PROVIDERS=none`
+lets setup, owner bootstrap, sign-in, accounts, and projects run while sandbox
+endpoints fail predictably with `SANDBOX_PROVIDERS_UNAVAILABLE` / 503. Running
+`kortix self-host configure` with Daytona credentials switches the stack to
+sandbox-capable mode.
+
+Legacy Supabase self-host is not auto-upgraded. If a config contains Supabase
+auth env or Supabase runtime services, mutating `self-host` commands refuse to
+rewrite it. Operators must back up, create a fresh Better Auth instance, or use
+an explicit cutover flow. Cutover invalidates browser sessions; password hash,
+OAuth identity, MFA factor, SSO provider, mobile handoff, and storage migration
+are follow-up scopes.
+
 ## 3. Command surface
 
 | Command                                         | What it does                                                         | API call                                                            |
@@ -191,9 +233,11 @@ endpoints the dashboard uses.** Two implications:
 ### 5.1 Already shared (dashboard + CLI use as-is)
 
 All `/v1/projects/:id/...` routes for secrets, triggers, sessions,
-apps, oauth credentials. The router is already auth-agnostic — it
-accepts Supabase JWT or `kortix_` API key via the same
-`Authorization: Bearer` header.
+apps, oauth credentials. The router is already provider-neutral: fresh
+self-host human auth uses Better Auth cookies/PAT-compatible credentials,
+legacy Supabase-backed deployments can still use Supabase JWTs, and
+non-human callers use Kortix tokens such as `kortix_` API keys through the
+same `Authorization: Bearer` convention where applicable.
 
 ### 5.2 To add (will be used by dashboard immediately too)
 
