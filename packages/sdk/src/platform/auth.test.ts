@@ -11,6 +11,7 @@ import {
 	getAuthTokenWithRetry,
 	getSupabaseAccessToken,
 	getSupabaseAccessTokenWithRetry,
+	authenticatedFetch,
 } from './auth';
 import { configureKortix, platformConfig } from './config';
 
@@ -153,4 +154,33 @@ test('compat token helper names return no human bearer in Better Auth cookie mod
 	expect(await getAuthToken()).toBeNull();
 	expect(await getSupabaseAccessTokenWithRetry({ attempts: 2, baseDelayMs: 0 })).toBeNull();
 	expect(await getAuthTokenWithRetry({ attempts: 2, baseDelayMs: 0 })).toBeNull();
+});
+
+test('authenticatedFetch sends cookie-mode browser requests without a bearer precondition', async () => {
+	configureKortix({
+		backendUrl: 'http://api.test/v1',
+		getToken: async () => null,
+		browserAuthMode: 'cookie',
+	});
+	const originalFetch = globalThis.fetch;
+	let capturedInit: RequestInit | undefined;
+	let calls = 0;
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		calls += 1;
+		capturedInit = init;
+		return new Response(JSON.stringify({ ok: true }), {
+			status: 200,
+			headers: { 'content-type': 'application/json' },
+		});
+	}) as typeof fetch;
+
+	try {
+		const response = await authenticatedFetch('http://api.test/v1/accounts');
+		expect(response.status).toBe(200);
+		expect(calls).toBe(1);
+		expect(capturedInit?.credentials).toBe('include');
+		expect(new Headers(capturedInit?.headers).has('Authorization')).toBe(false);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
 });

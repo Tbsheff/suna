@@ -101,6 +101,8 @@ mock.module('../config', () => ({
 }));
 
 const { combinedAuth, supabaseAuth } = await import('../middleware/auth');
+const { getAuthToken } = await import('../sandbox-proxy/routes/auth');
+const { authenticatePreviewPrincipal } = await import('../sandbox-proxy/preview-auth');
 
 function appWith(middleware: typeof combinedAuth) {
   const app = new Hono();
@@ -141,6 +143,12 @@ function appWith(middleware: typeof combinedAuth) {
     if (err instanceof HTTPException) return err.getResponse();
     return c.json({ error: err.message }, 500);
   });
+  return app;
+}
+
+function previewAuthApp() {
+  const app = new Hono();
+  app.route('/v1/p/auth', getAuthToken);
   return app;
 }
 
@@ -273,6 +281,20 @@ describe('Better Auth middleware handoff', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
+  });
+
+  test('/v1/p/auth accepts Better Auth cookies and returns a WebSocket-compatible opaque credential', async () => {
+    const res = await previewAuthApp().request('/v1/p/auth', {
+      method: 'POST',
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.preview_token).toStartWith('kortix_preview_');
+    expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
+    await expect(authenticatePreviewPrincipal(body.preview_token, 'sandbox-1')).resolves.toBe(BETTER_AUTH_USER_ID);
   });
 
   test('expired opaque preview cookies refresh from a valid Better Auth browser session', async () => {
