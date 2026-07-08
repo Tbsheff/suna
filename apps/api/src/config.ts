@@ -513,7 +513,7 @@ function validateEnv(): z.infer<typeof envSchema> {
       issues.push({
         var: 'KORTIX_AUTH_DEPLOYMENT_MODE',
         message: 'Better Auth is currently only enabled for fresh_self_host; managed/dev/legacy modes remain Supabase-backed',
-        level: 'warn',
+        level: 'error',
       });
     }
   }

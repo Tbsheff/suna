@@ -134,6 +134,10 @@ export function createHumanSessionPrincipal(args: {
   sessionIat?: number;
   mfaAal?: string;
 }): HumanSessionPrincipal {
+  if (args.provider === 'better_auth' && !isUuidCompatibleUserId(args.userId)) {
+    throw new Error('Better Auth user IDs must be UUID-compatible');
+  }
+
   return {
     kind: 'human_session',
     provider: args.provider,

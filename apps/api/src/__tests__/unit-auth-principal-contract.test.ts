@@ -74,6 +74,11 @@ describe('auth principal contract', () => {
       userId: '018f3f2a-4a2b-7b12-9cde-123456789abc',
       email: 'owner@example.com',
     }).authType).toBe('better_auth');
+    expect(() => createHumanSessionPrincipal({
+      provider: 'better_auth',
+      userId: 'usr_018f3f2a4a2b',
+      email: 'owner@example.com',
+    })).toThrow('Better Auth user IDs must be UUID-compatible');
   });
 
   test('documents browser and preview auth contracts separately', () => {
