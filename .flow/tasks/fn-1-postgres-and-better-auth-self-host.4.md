@@ -49,9 +49,8 @@ Better Auth's Next integration can own route handlers or the API can own Hono ro
 - [ ] Generated web env no longer needs Supabase public URL/anon key for the shipped fresh self-host path.
 
 ## Done summary
-
-_Not started._
-
+Migrated the web auth/token surface for fresh self-host Better Auth while preserving legacy Supabase-backed behavior until cutover. Browser API calls are cookie-first in Better Auth mode, Supabase-only OAuth/MFA/magic-link paths are deferred, preview/terminal/mobile fallback surfaces are explicitly handled, and the SDK/web env seams understand the new auth deployment contract.
 ## Evidence
-
-_Not started._
+- Commits: 24fb79399dc885ae6257829bda1f5c6f4a6d8d02, e2efcf8bd927353febd4e629a31f52c38e2ae08e, 6bb658cae1839d5d5dac491f028a5a488f33b1b1, 988c5ceb6a3df725f8a39ceb3b54dca3f14d0395
+- Tests: pnpm --config.engine-strict=false --filter @kortix/sdk exec bun test src/platform/api-client.test.ts src/platform/auth.test.ts, pnpm --config.engine-strict=false --filter Kortix-Computer-Frontend exec bun test src/lib/env-config.test.ts src/lib/api-client.test.ts src/hooks/use-authenticated-preview-url.test.ts, pnpm --config.engine-strict=false --filter @kortix/db test, pnpm --config.engine-strict=false --filter @kortix/cli test, pnpm --config.engine-strict=false --filter @kortix/sdk typecheck, pnpm --config.engine-strict=false --filter Kortix-Computer-Frontend exec tsc --noEmit, pnpm --config.engine-strict=false --filter kortix-api typecheck, pnpm --config.engine-strict=false --filter Kortix-Computer-Frontend lint, PATH="$PWD/node_modules/.bin:$PATH" pnpm --config.engine-strict=false --filter kortix-api test (blocked: missing DOTENV_PRIVATE_KEY for encrypted .env values, env validation sees encrypted placeholders), bash apps/cli/scripts/self-host-e2e/run.sh --auth-only (blocked: image build selected Node v26.3.1 while apps/web requires Node 22.x)
+- PRs:
