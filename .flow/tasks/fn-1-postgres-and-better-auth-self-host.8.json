@@ -1,0 +1,18 @@
+{
+  "assignee": null,
+  "claim_note": "",
+  "claimed_at": null,
+  "created_at": "2026-07-08T14:04:58.749454Z",
+  "depends_on": [
+    "fn-1-postgres-and-better-auth-self-host.4",
+    "fn-1-postgres-and-better-auth-self-host.6",
+    "fn-1-postgres-and-better-auth-self-host.7"
+  ],
+  "id": "fn-1-postgres-and-better-auth-self-host.8",
+  "priority": null,
+  "spec": "fn-1-postgres-and-better-auth-self-host",
+  "spec_path": ".flow/tasks/fn-1-postgres-and-better-auth-self-host.8.md",
+  "status": "todo",
+  "title": "Update docs, env templates, and deferred-feature messaging",
+  "updated_at": "2026-07-08T14:57:00.186598Z"
+}

@@ -11,6 +11,7 @@ import { setSentryUser } from '../lib/sentry';
 import { setContextField } from '../lib/request-context';
 import { syncSsoMembership } from '../iam/sso-sync';
 import { auditLoginFail, auditLoginSuccess } from '../shared/auth-audit';
+import { applyAuthPrincipal, createHumanSessionPrincipal } from '../auth/principal';
 
 const PREVIEW_SESSION_COOKIE = '__preview_session';
 
@@ -241,21 +242,23 @@ export async function supabaseAuth(c: Context, next: Next) {
   // Fast path: verify JWT locally (no network roundtrip)
   const local = await verifySupabaseJwt(token);
   if (local.ok) {
-    c.set('userId', local.userId);
-    c.set('userEmail', local.email);
-    c.set('authType', 'supabase');
-    // Authenticator Assurance Level — 'aal1' = password-only,
-    // 'aal2' = MFA-verified. Surfaced for IAM policy conditions that
-    // require MFA on sensitive actions.
-    if (local.payload.aal) c.set('mfaAal', local.payload.aal);
-    // Session identity surfaced for the per-account session gate
-    // (idle/lifetime/force-logout). `iat` is the seconds-epoch the
-    // current access token was issued — Supabase keeps it constant
-    // across refreshes for the same root session.
-    if (local.payload.session_id) c.set('sessionId', local.payload.session_id);
-    if (typeof (local.payload as { iat?: number }).iat === 'number') {
-      c.set('sessionIat', (local.payload as { iat: number }).iat);
-    }
+    applyAuthPrincipal(c, createHumanSessionPrincipal({
+      provider: 'supabase',
+      userId: local.userId,
+      email: local.email,
+      // Authenticator Assurance Level — 'aal1' = password-only,
+      // 'aal2' = MFA-verified. Surfaced for IAM policy conditions that
+      // require MFA on sensitive actions.
+      mfaAal: local.payload.aal,
+      // Session identity surfaced for the per-account session gate
+      // (idle/lifetime/force-logout). `iat` is the seconds-epoch the
+      // current access token was issued — Supabase keeps it constant
+      // across refreshes for the same root session.
+      sessionId: local.payload.session_id,
+      sessionIat: typeof (local.payload as { iat?: number }).iat === 'number'
+        ? (local.payload as { iat: number }).iat
+        : undefined,
+    }));
     // SAML JIT — provision the SSO user into their org before the request
     // proceeds (see jitSyncSso). Awaited so the org membership is committed
     // before any handler bootstraps a personal account for a member-less user.
@@ -264,9 +267,6 @@ export async function supabaseAuth(c: Context, next: Next) {
       local.email,
       local.payload as unknown as Record<string, unknown>,
     );
-    setSentryUser({ id: local.userId, email: local.email });
-    setContextField('userId', local.userId);
-    setContextField('userEmail', local.email);
     auditLoginSuccess({
       c,
       userId: local.userId,
@@ -303,12 +303,11 @@ export async function supabaseAuth(c: Context, next: Next) {
       throw new HTTPException(401, { message: 'Invalid or expired token' });
     }
 
-    c.set('userId', user.id);
-    c.set('userEmail', user.email || '');
-    c.set('authType', 'supabase');
-    setSentryUser({ id: user.id, email: user.email || undefined });
-    setContextField('userId', user.id);
-    setContextField('userEmail', user.email || '');
+    applyAuthPrincipal(c, createHumanSessionPrincipal({
+      provider: 'supabase',
+      userId: user.id,
+      email: user.email || '',
+    }));
     auditLoginSuccess({
       c,
       userId: user.id,
@@ -540,12 +539,11 @@ export async function combinedAuth(c: Context, next: Next) {
       });
       throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
     }
-    c.set('userId', local.userId);
-    c.set('userEmail', local.email);
-    c.set('authType', 'supabase');
-    setSentryUser({ id: local.userId, email: local.email });
-    setContextField('userId', local.userId);
-    setContextField('userEmail', local.email);
+    applyAuthPrincipal(c, createHumanSessionPrincipal({
+      provider: 'supabase',
+      userId: local.userId,
+      email: local.email,
+    }));
     if (isPreviewRoute) setPreviewSessionCookie(c, token);
     auditLoginSuccess({
       c,
@@ -597,12 +595,11 @@ export async function combinedAuth(c: Context, next: Next) {
       throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
     }
 
-    c.set('userId', user.id);
-    c.set('userEmail', user.email || '');
-    c.set('authType', 'supabase');
-    setSentryUser({ id: user.id, email: user.email || undefined });
-    setContextField('userId', user.id);
-    setContextField('userEmail', user.email || '');
+    applyAuthPrincipal(c, createHumanSessionPrincipal({
+      provider: 'supabase',
+      userId: user.id,
+      email: user.email || '',
+    }));
     if (isPreviewRoute) setPreviewSessionCookie(c, token);
     auditLoginSuccess({
       c,

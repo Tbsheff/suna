@@ -1,0 +1,17 @@
+{
+  "assignee": null,
+  "claim_note": "",
+  "claimed_at": null,
+  "created_at": "2026-07-08T14:04:57.557895Z",
+  "depends_on": [
+    "fn-1-postgres-and-better-auth-self-host.2",
+    "fn-1-postgres-and-better-auth-self-host.3"
+  ],
+  "id": "fn-1-postgres-and-better-auth-self-host.5",
+  "priority": null,
+  "spec": "fn-1-postgres-and-better-auth-self-host",
+  "spec_path": ".flow/tasks/fn-1-postgres-and-better-auth-self-host.5.md",
+  "status": "todo",
+  "title": "Move owner bootstrap to Better Auth",
+  "updated_at": "2026-07-08T14:11:36.943562Z"
+}

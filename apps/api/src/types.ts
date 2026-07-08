@@ -80,7 +80,7 @@ export interface AuthVariables {
   userId: string;
   userEmail: string;
   accountId?: string;
-  authType?: 'supabase' | 'pat' | 'apiKey';
+  authType?: 'supabase' | 'better_auth' | 'pat' | 'apiKey' | 'service_account' | 'preview' | 'internal_service';
   apiKeyType?: 'user' | 'sandbox';
   keyId?: string;
   sandboxId?: string;
@@ -88,6 +88,10 @@ export interface AuthVariables {
   tokenProjectId?: string;
   /** Set for session-scoped sandbox executor PATs. */
   sessionId?: string;
+  /** Seconds-epoch issue time for the root human session token. */
+  sessionIat?: number;
+  /** Authenticator assurance level, e.g. Supabase/Better Auth MFA AAL. */
+  mfaAal?: string;
   /** PAT token identity for the IAM engine (token-as-principal evaluation). */
   iamTokenId?: string;
   /** Per-agent authorization grant — non-null only for agent-session tokens.

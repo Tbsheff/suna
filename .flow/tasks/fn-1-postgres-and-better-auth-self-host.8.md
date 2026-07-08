@@ -1,0 +1,59 @@
+---
+satisfies: [R8, R9, R11, R14, R15, R16, R17]
+---
+
+## Description
+Update documentation, env templates, and user/operator messaging so the new self-host runtime is understandable and the deferred scope is explicit. This task should prevent stale Supabase instructions from sending implementers or operators down the wrong path.
+
+**Size:** M
+**Files:** `README.md`, `apps/cli/README.md`, `apps/cli/DESIGN.md`, `packages/db/MIGRATIONS.md`, `docs/ONBOARDING.md`, `docs/SECURITY.md`, `docs/ENTRA_SSO_SCIM_SETUP.md`, `TESTING.md`, `tests/README.md`, `tests/spec/end-to-end.md`, `tests/migration/README.md`, `apps/api/.env*`, `apps/web/.env*`, `tests/.env.example`.
+
+## Approach
+- Document the fresh self-host architecture as Postgres + Better Auth, not Supabase-local.
+- List required env vars, generated secrets, supported origins/cookie settings, exposed headers, and startup diagnostics.
+- Document cutover semantics: backup first, existing sessions invalidated, password/hash/OAuth/MFA/SSO migration limitations, and rollback expectations.
+- Update security docs to explain cookie/session/bearer/JWT/API-key boundaries.
+- Update auth UI/operator messaging for disabled/deferred OAuth, MFA, SSO, mobile, and storage replacement scope.
+- Document whether `auth`, `storage`, `basejump`, and JWT-helper compatibility shims remain and why.
+- Document the Better Auth table namespace, preferably `better_auth`, and how backups/migrations should treat it.
+- Document the auth-only self-host smoke command separately from the full sandbox/Daytona E2E path.
+- Document auth-provider/deployment modes and which deployments still use Supabase until a separate cutover.
+- Document sandbox-disabled auth-only behavior and expected unavailable errors for sandbox-dependent endpoints.
+- Ensure Better Auth secrets follow existing secret-management/dotenvx policy and examples do not encourage tracked plaintext secrets.
+- Add an ADR such as `docs/adr/006-postgres-better-auth-runtime.md` if the repo's ADR pattern supports it.
+
+## Investigation targets
+**Required**
+- `README.md` — self-host quickstart and env model.
+- `apps/cli/README.md` — CLI self-host behavior.
+- `apps/cli/DESIGN.md` — CLI auth design assumptions.
+- `packages/db/MIGRATIONS.md` — DB bootstrap/migration prerequisites.
+- `tests/spec/end-to-end.md:16` — auth principal taxonomy.
+
+**Optional**
+- `docs/SECURITY.md` and `docs/adr/004-secret-management.md` — auth/session secret guidance.
+- `docs/ENTRA_SSO_SCIM_SETUP.md` — SSO docs to mark deferred or migrate.
+- `tests/migration/README.md` — vanilla Postgres prerequisite notes.
+
+## Design context
+Any visible auth/settings messaging should be terse and operational: tell users what is available, what is disabled, and what action to take. Avoid implementation details in UI copy; keep those in docs.
+
+## Key context
+Docs are part of the acceptance for the runtime migration because stale Supabase env names and setup commands will make fresh installs fail even when code is correct.
+
+## Acceptance
+- [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.
+- [ ] DB migration docs no longer require Supabase Auth objects for the fresh path, or clearly label any legacy shims.
+- [ ] Security/testing docs use provider-neutral principal terminology instead of “Supabase JWT” for human auth.
+- [ ] OAuth, MFA, SSO, mobile, and storage replacement status is documented as supported, disabled, or deferred with next-step guidance.
+- [ ] Better Auth schema namespace and auth-only smoke verification are documented.
+- [ ] Better Auth secret generation/storage follows the existing secret-management/dotenvx policy.
+- [ ] Auth-provider mode and auth-only sandbox-disabled behavior are documented.
+
+## Done summary
+
+_Not started._
+
+## Evidence
+
+_Not started._

@@ -14,6 +14,9 @@ export const SANDBOX_VERSION = process.env.SANDBOX_VERSION || 'unknown';
 
 export type SandboxProviderName = 'daytona' | 'platinum';
 type InternalKortixEnv = 'dev' | 'staging' | 'prod' | 'preview';
+type AuthProviderName = 'supabase' | 'better_auth';
+type AuthDeploymentMode = 'dev' | 'managed' | 'legacy_self_host' | 'fresh_self_host';
+type BetterAuthBrowserApiAuthMode = 'cookie' | 'short_lived_bearer' | 'cookie_and_short_lived_bearer';
 
 // ─── Zod Helpers ────────────────────────────────────────────────────────────
 
@@ -64,12 +67,39 @@ const envSchema = z.object({
   // ── Database (REQUIRED) ──────────────────────────────────────────────────
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required — cannot start without a database'),
 
-  // ── Supabase (REQUIRED) ──────────────────────────────────────────────────
-  SUPABASE_URL: z.string().min(1, 'SUPABASE_URL is required').refine(
-    (v) => /^https?:\/\//.test(v),
-    { message: 'SUPABASE_URL must be a valid HTTP(S) URL' },
-  ),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
+  // ── Auth provider boundary ───────────────────────────────────────────────
+  // Default keeps managed/dev/legacy runtimes on the existing Supabase path.
+  // Fresh self-host sets KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host and
+  // KORTIX_AUTH_PROVIDER=better_auth; downstream tasks wire the runtime.
+  KORTIX_AUTH_PROVIDER: z.enum(['supabase', 'better_auth']).optional().default('supabase'),
+  KORTIX_AUTH_DEPLOYMENT_MODE: z
+    .enum(['dev', 'managed', 'legacy_self_host', 'fresh_self_host'])
+    .optional()
+    .default('dev'),
+
+  // ── Supabase (required only when KORTIX_AUTH_PROVIDER=supabase) ──────────
+  SUPABASE_URL: optUrl(''),
+  SUPABASE_SERVICE_ROLE_KEY: optStr,
+
+  // ── Better Auth (required only when KORTIX_AUTH_PROVIDER=better_auth) ────
+  BETTER_AUTH_URL: optUrl(''),
+  BETTER_AUTH_SECRET: optStr,
+  BETTER_AUTH_TRUSTED_ORIGINS: optStr,
+  BETTER_AUTH_COOKIE_DOMAIN: optStr,
+  BETTER_AUTH_COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).optional().default('lax'),
+  BETTER_AUTH_COOKIE_SECURE: optBoolTrue,
+  BETTER_AUTH_EXPOSED_HEADERS: optStrDefault('x-kortix-auth-token,x-kortix-auth-expires-at'),
+  BETTER_AUTH_BEARER_ENABLED: optBoolTrue,
+  BETTER_AUTH_JWT_ENABLED: optBoolFalse,
+  BETTER_AUTH_USER_ID_FORMAT: z.literal('uuid').optional().default('uuid'),
+  BETTER_AUTH_BROWSER_API_AUTH_MODE: z
+    .enum(['cookie', 'short_lived_bearer', 'cookie_and_short_lived_bearer'])
+    .optional()
+    .default('cookie'),
+  BETTER_AUTH_PREVIEW_CREDENTIAL_MODE: z
+    .literal('opaque_preview_session')
+    .optional()
+    .default('opaque_preview_session'),
 
   // ── API Key Hashing (REQUIRED) ───────────────────────────────────────────
   API_KEY_SECRET: z.string().min(1, 'API_KEY_SECRET is required — API key hashing will fail'),
@@ -443,6 +473,51 @@ function validateEnv(): z.infer<typeof envSchema> {
   // Use raw values for conditional checks (schema may have failed)
   const raw = result.success ? result.data : (process.env as Record<string, string | undefined>);
 
+  // ── Conditional: auth provider mode selects Supabase vs Better Auth ─────
+  const authProvider = ((raw as any).KORTIX_AUTH_PROVIDER || 'supabase') as AuthProviderName;
+  const authDeploymentMode = ((raw as any).KORTIX_AUTH_DEPLOYMENT_MODE || 'dev') as AuthDeploymentMode;
+  if (authDeploymentMode === 'fresh_self_host' && authProvider !== 'better_auth') {
+    issues.push({
+      var: 'KORTIX_AUTH_PROVIDER',
+      message: 'Must be "better_auth" when KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host',
+      level: 'error',
+    });
+  }
+  if (authProvider === 'supabase') {
+    if (!raw.SUPABASE_URL) {
+      issues.push({ var: 'SUPABASE_URL', message: 'Required when KORTIX_AUTH_PROVIDER=supabase', level: 'error' });
+    }
+    if (!raw.SUPABASE_SERVICE_ROLE_KEY) {
+      issues.push({ var: 'SUPABASE_SERVICE_ROLE_KEY', message: 'Required when KORTIX_AUTH_PROVIDER=supabase', level: 'error' });
+    }
+  } else {
+    if (!raw.BETTER_AUTH_URL) {
+      issues.push({ var: 'BETTER_AUTH_URL', message: 'Required when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    }
+    if (!raw.BETTER_AUTH_SECRET) {
+      issues.push({ var: 'BETTER_AUTH_SECRET', message: 'Required when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    }
+    if (!raw.BETTER_AUTH_TRUSTED_ORIGINS) {
+      issues.push({ var: 'BETTER_AUTH_TRUSTED_ORIGINS', message: 'Required when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    }
+    if (!process.env.BETTER_AUTH_COOKIE_SAME_SITE) {
+      issues.push({ var: 'BETTER_AUTH_COOKIE_SAME_SITE', message: 'Required explicitly when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    }
+    if (!process.env.BETTER_AUTH_COOKIE_SECURE) {
+      issues.push({ var: 'BETTER_AUTH_COOKIE_SECURE', message: 'Required explicitly when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    }
+    if ((raw as any).BETTER_AUTH_USER_ID_FORMAT !== 'uuid') {
+      issues.push({ var: 'BETTER_AUTH_USER_ID_FORMAT', message: 'Must remain "uuid" unless a schema-wide ID migration is approved', level: 'error' });
+    }
+    if (authDeploymentMode !== 'fresh_self_host') {
+      issues.push({
+        var: 'KORTIX_AUTH_DEPLOYMENT_MODE',
+        message: 'Better Auth is currently only enabled for fresh_self_host; managed/dev/legacy modes remain Supabase-backed',
+        level: 'warn',
+      });
+    }
+  }
+
   // ── Conditional: Daytona provider enabled → need Daytona keys ──────────
   const providers = parseAllowedProviders((raw as any).ALLOWED_SANDBOX_PROVIDERS || '');
   if (providers.includes('daytona')) {
@@ -562,8 +637,24 @@ export const config = {
   DATABASE_URL: env.DATABASE_URL,
 
   // ─── Supabase ──────────────────────────────────────────────────────────────
+  KORTIX_AUTH_PROVIDER: env.KORTIX_AUTH_PROVIDER as AuthProviderName,
+  KORTIX_AUTH_DEPLOYMENT_MODE: env.KORTIX_AUTH_DEPLOYMENT_MODE as AuthDeploymentMode,
   SUPABASE_URL: env.SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY,
+
+  // ─── Better Auth transition contract ──────────────────────────────────────
+  BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+  BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+  BETTER_AUTH_TRUSTED_ORIGINS: env.BETTER_AUTH_TRUSTED_ORIGINS,
+  BETTER_AUTH_COOKIE_DOMAIN: env.BETTER_AUTH_COOKIE_DOMAIN,
+  BETTER_AUTH_COOKIE_SAME_SITE: env.BETTER_AUTH_COOKIE_SAME_SITE,
+  BETTER_AUTH_COOKIE_SECURE: env.BETTER_AUTH_COOKIE_SECURE,
+  BETTER_AUTH_EXPOSED_HEADERS: env.BETTER_AUTH_EXPOSED_HEADERS,
+  BETTER_AUTH_BEARER_ENABLED: env.BETTER_AUTH_BEARER_ENABLED,
+  BETTER_AUTH_JWT_ENABLED: env.BETTER_AUTH_JWT_ENABLED,
+  BETTER_AUTH_USER_ID_FORMAT: env.BETTER_AUTH_USER_ID_FORMAT,
+  BETTER_AUTH_BROWSER_API_AUTH_MODE: env.BETTER_AUTH_BROWSER_API_AUTH_MODE as BetterAuthBrowserApiAuthMode,
+  BETTER_AUTH_PREVIEW_CREDENTIAL_MODE: env.BETTER_AUTH_PREVIEW_CREDENTIAL_MODE,
 
   // ─── API Key Hashing ──────────────────────────────────────────────────────
   API_KEY_SECRET: env.API_KEY_SECRET,
