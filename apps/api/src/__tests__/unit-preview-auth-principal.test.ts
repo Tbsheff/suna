@@ -13,8 +13,23 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const SANDBOX_ID = 'sandbox-xyz';
 let allowedAccounts = new Set<string>(['acct-owner']);
-let allowedUsers = new Set<string>(['user-owner', 'sa-owner', 'pat-user-owner', 'user-fallback-owner']);
+let allowedUsers = new Set<string>([
+  'user-owner',
+  'sa-owner',
+  'pat-user-owner',
+  'user-fallback-owner',
+]);
 let mockSupabaseUser: { id: string } | null = null;
+let betterAuthEnabled = false;
+let betterAuthUserId: string | null = null;
+
+mock.module('../config', () => ({
+  config: {
+    API_KEY_SECRET: 'test-api-key-secret-for-preview-credentials',
+    KORTIX_AUTH_PROVIDER: 'supabase',
+    KORTIX_AUTH_DEPLOYMENT_MODE: 'dev',
+  },
+}));
 
 mock.module('../shared/crypto', () => ({
   isAccountToken: (t: string) => t.startsWith('kortix_pat_'),
@@ -68,19 +83,41 @@ mock.module('../shared/supabase', () => ({
 }));
 
 mock.module('../shared/preview-ownership', () => ({
-  canAccessPreviewSandbox: async ({ userId, accountId }: { userId?: string; accountId?: string }) => {
+  canAccessPreviewSandbox: async ({
+    userId,
+    accountId,
+  }: { userId?: string; accountId?: string }) => {
     if (accountId && allowedAccounts.has(accountId)) return true;
     if (userId && allowedUsers.has(userId)) return true;
     return false;
   },
 }));
 
-const { authenticatePreviewPrincipal, extractPreviewToken } = await import('../sandbox-proxy/preview-auth');
+mock.module('../auth/better-auth-session', () => ({
+  isFreshBetterAuthSelfHost: () => betterAuthEnabled,
+  resolveBetterAuthHumanPrincipal: async (headers: Headers) => {
+    if (headers.get('authorization') !== 'Bearer ba-token' || !betterAuthUserId) return null;
+    return {
+      kind: 'human_session',
+      provider: 'better_auth',
+      userId: betterAuthUserId,
+      userEmail: 'owner@example.com',
+      authType: 'better_auth',
+    };
+  },
+}));
+
+const { authenticatePreviewPrincipal, extractPreviewToken } = await import(
+  '../sandbox-proxy/preview-auth'
+);
+const { mintPreviewCredential } = await import('../auth/preview-credential');
 
 beforeEach(() => {
   allowedAccounts = new Set(['acct-owner']);
   allowedUsers = new Set(['user-owner', 'sa-owner', 'pat-user-owner', 'user-fallback-owner']);
   mockSupabaseUser = null;
+  betterAuthEnabled = false;
+  betterAuthUserId = null;
 });
 
 describe('authenticatePreviewPrincipal', () => {
@@ -91,7 +128,9 @@ describe('authenticatePreviewPrincipal', () => {
 
   // ── PAT (kortix_pat_) — was rejected by the subdomain edge before ──────────
   test('accepts a PAT for an owner and returns the user id', async () => {
-    expect(await authenticatePreviewPrincipal('kortix_pat_owner', SANDBOX_ID)).toBe('pat-user-owner');
+    expect(await authenticatePreviewPrincipal('kortix_pat_owner', SANDBOX_ID)).toBe(
+      'pat-user-owner',
+    );
   });
   test('rejects a valid PAT that lacks sandbox access', async () => {
     expect(await authenticatePreviewPrincipal('kortix_pat_other', SANDBOX_ID)).toBeNull();
@@ -135,11 +174,30 @@ describe('authenticatePreviewPrincipal', () => {
   });
   test('falls back to the network verify path when JWKS is cold', async () => {
     mockSupabaseUser = { id: 'user-fallback-owner' };
-    expect(await authenticatePreviewPrincipal('jwt-fallback', SANDBOX_ID)).toBe('user-fallback-owner');
+    expect(await authenticatePreviewPrincipal('jwt-fallback', SANDBOX_ID)).toBe(
+      'user-fallback-owner',
+    );
   });
   test('rejects network-fallback user without access', async () => {
     mockSupabaseUser = { id: 'user-fallback-other' };
     expect(await authenticatePreviewPrincipal('jwt-fallback', SANDBOX_ID)).toBeNull();
+  });
+
+  // ── Better Auth / opaque preview credentials ───────────────────────────────
+  test('accepts an opaque preview credential for an owner', async () => {
+    const token = mintPreviewCredential({ userId: 'user-owner', sessionId: 'ba-session-1' });
+    expect(await authenticatePreviewPrincipal(token, SANDBOX_ID)).toBe('user-owner');
+  });
+
+  test('rejects an opaque preview credential without sandbox access', async () => {
+    const token = mintPreviewCredential({ userId: 'user-other', sessionId: 'ba-session-2' });
+    expect(await authenticatePreviewPrincipal(token, SANDBOX_ID)).toBeNull();
+  });
+
+  test('accepts Better Auth bearer fallback only in fresh self-host mode', async () => {
+    betterAuthEnabled = true;
+    betterAuthUserId = 'user-owner';
+    expect(await authenticatePreviewPrincipal('ba-token', SANDBOX_ID)).toBe('user-owner');
   });
 });
 
@@ -147,7 +205,9 @@ describe('extractPreviewToken', () => {
   const u = new URL('http://p3000-sbx.localhost:8008/x');
 
   test('prefers Authorization: Bearer', () => {
-    const req = new Request(u, { headers: { Authorization: 'Bearer tok-bearer', 'X-Kortix-Token': 'tok-kx' } });
+    const req = new Request(u, {
+      headers: { Authorization: 'Bearer tok-bearer', 'X-Kortix-Token': 'tok-kx' },
+    });
     expect(extractPreviewToken(req, new URL(req.url))).toBe('tok-bearer');
   });
   test('falls back to X-Kortix-Token', () => {

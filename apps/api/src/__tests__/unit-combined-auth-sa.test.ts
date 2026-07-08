@@ -42,8 +42,7 @@ mock.module('../shared/supabase', () => ({
 }));
 
 mock.module('../shared/preview-ownership', () => ({
-  canAccessPreviewSandbox: async ({ accountId }: { accountId?: string }) =>
-    accountId === 'acct-1',
+  canAccessPreviewSandbox: async ({ accountId }: { accountId?: string }) => accountId === 'acct-1',
 }));
 
 mock.module('../shared/auth-audit', () => ({
@@ -54,6 +53,13 @@ mock.module('../shared/auth-audit', () => ({
 mock.module('../lib/sentry', () => ({ setSentryUser: () => {} }));
 mock.module('../lib/request-context', () => ({ setContextField: () => {} }));
 mock.module('../iam/sso-sync', () => ({ syncSsoMembership: async () => {} }));
+mock.module('../config', () => ({
+  config: {
+    API_KEY_SECRET: 'test-api-key-secret-for-preview-credentials',
+    KORTIX_AUTH_PROVIDER: 'supabase',
+    KORTIX_AUTH_DEPLOYMENT_MODE: 'dev',
+  },
+}));
 
 const { combinedAuth, supabaseAuth } = await import('../middleware/auth');
 

@@ -8,7 +8,10 @@ let mockSupabaseUser: { id: string; email?: string } | null = null;
 let mockAdminAccounts = new Set<string>();
 
 mock.module('../shared/preview-ownership', () => ({
-  canAccessPreviewSandbox: async ({ accountId, userId }: { accountId?: string; userId?: string }) => {
+  canAccessPreviewSandbox: async ({
+    accountId,
+    userId,
+  }: { accountId?: string; userId?: string }) => {
     if (!mockSandboxAccountId) return false;
     if (accountId && mockAdminAccounts.has(accountId)) return true;
     if (userId && mockAdminAccounts.has(mockResolvedAccountId)) return true;
@@ -91,13 +94,19 @@ mock.module('../shared/jwt-verify', () => ({
 mock.module('../shared/supabase', () => ({
   getSupabase: () => ({
     auth: {
-      getUser: async () => ({ data: { user: mockSupabaseUser }, error: mockSupabaseUser ? null : { message: 'invalid' } }),
+      getUser: async () => ({
+        data: { user: mockSupabaseUser },
+        error: mockSupabaseUser ? null : { message: 'invalid' },
+      }),
     },
   }),
 }));
 
 mock.module('../config', () => ({
   config: {
+    API_KEY_SECRET: 'test-api-key-secret-for-preview-credentials',
+    KORTIX_AUTH_PROVIDER: 'supabase',
+    KORTIX_AUTH_DEPLOYMENT_MODE: 'dev',
     isLocal: () => false,
   },
 }));
@@ -135,59 +144,80 @@ describe('preview auth ownership', () => {
 
   test('allows owner via Bearer kortix token', async () => {
     const app = createApp();
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer kortix_owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer kortix_owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('allows owner via X-Kortix-Token header', async () => {
     const app = createApp();
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { 'X-Kortix-Token': 'kortix_owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { 'X-Kortix-Token': 'kortix_owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('allows owner via preview session cookie with kortix token', async () => {
     const app = createApp();
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Cookie: '__preview_session=kortix_owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Cookie: '__preview_session=kortix_owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('rejects non-owner kortix token', async () => {
     const app = createApp();
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer kortix_other' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer kortix_other' },
+      },
+    );
     expect(res.status).toBe(403);
   });
 
   test('rejects invalid X-Kortix-Token', async () => {
     const app = createApp();
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { 'X-Kortix-Token': 'kortix_invalid' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { 'X-Kortix-Token': 'kortix_invalid' },
+      },
+    );
     expect(res.status).toBe(401);
   });
 
   test('allows jwt owner with matching account ownership', async () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-owner';
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer jwt-owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer jwt-owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('rejects jwt user without ownership', async () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-other';
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer jwt-other' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer jwt-other' },
+      },
+    );
     expect(res.status).toBe(403);
   });
 
@@ -195,27 +225,36 @@ describe('preview auth ownership', () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-admin';
     mockAdminAccounts = new Set(['acct-admin']);
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer jwt-other' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer jwt-other' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('allows admin kortix token without direct ownership', async () => {
     const app = createApp();
     mockAdminAccounts = new Set(['acct-other']);
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer kortix_other' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer kortix_other' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
   test('allows jwt owner via preview session cookie', async () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-owner';
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Cookie: '__preview_session=jwt-owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Cookie: '__preview_session=jwt-owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
@@ -223,9 +262,12 @@ describe('preview auth ownership', () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-owner';
     mockSupabaseUser = { id: 'user-fallback-owner', email: 'fallback@kortix.dev' };
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer jwt-fallback-owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer jwt-fallback-owner' },
+      },
+    );
     expect(res.status).toBe(200);
   });
 
@@ -233,18 +275,24 @@ describe('preview auth ownership', () => {
     const app = createApp();
     mockResolvedAccountId = 'acct-other';
     mockSupabaseUser = { id: 'user-fallback-other', email: 'other@kortix.dev' };
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer jwt-fallback-other' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer jwt-fallback-other' },
+      },
+    );
     expect(res.status).toBe(403);
   });
 
   test('rejects access when sandbox cannot be resolved', async () => {
     const app = createApp();
     mockSandboxAccountId = null;
-    const res = await app.request('/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status', {
-      headers: { Authorization: 'Bearer kortix_owner' },
-    });
+    const res = await app.request(
+      '/v1/p/8c70e5be-2f95-45ae-bd8d-5d07b65c631b/8000/session/status',
+      {
+        headers: { Authorization: 'Bearer kortix_owner' },
+      },
+    );
     expect(res.status).toBe(403);
   });
 

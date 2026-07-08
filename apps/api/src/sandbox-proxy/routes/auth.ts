@@ -10,13 +10,19 @@
  */
 
 import { createRoute, z } from '@hono/zod-openapi';
+import {
+  isFreshBetterAuthSelfHost,
+  resolveBetterAuthHumanPrincipal,
+} from '../../auth/better-auth-session';
+import {
+  PREVIEW_CREDENTIAL_MAX_AGE_SECONDS,
+  PREVIEW_SESSION_COOKIE,
+  mintPreviewCredential,
+} from '../../auth/preview-credential';
+import { ErrorSchema, auth, json, makeOpenApiApp } from '../../openapi';
 import { validateSecretKey } from '../../repositories/api-keys';
 import { isKortixToken } from '../../shared/crypto';
 import { getSupabase } from '../../shared/supabase';
-import { makeOpenApiApp, json, auth, ErrorSchema } from '../../openapi';
-
-const PREVIEW_SESSION_COOKIE = '__preview_session';
-const COOKIE_MAX_AGE = 3600; // 1 hour
 
 const getAuthToken = makeOpenApiApp();
 
@@ -46,26 +52,47 @@ getAuthToken.openapi(
       token = authHeader.slice(7);
     }
 
-    if (!token) {
-      return c.json({ error: 'Missing Authorization header' }, 401);
-    }
+    let previewCredential: string | null = null;
 
-    // Validate token
-    if (isKortixToken(token)) {
+    // Validate token. Fresh self-host web users use Better Auth cookies by
+    // default, so Authorization is optional there; bearer remains a fallback
+    // when Better Auth's bearer plugin is enabled.
+    if (token && isKortixToken(token)) {
       const result = await validateSecretKey(token);
       if (!result.isValid) {
         return c.json({ error: result.error || 'Invalid Kortix token' }, 401);
       }
+      previewCredential = token;
+    } else if (isFreshBetterAuthSelfHost()) {
+      const principal = await resolveBetterAuthHumanPrincipal(c.req.raw.headers);
+      if (!principal) {
+        return c.json({ error: 'Invalid or expired Better Auth session' }, 401);
+      }
+      previewCredential = mintPreviewCredential({
+        userId: principal.userId,
+        sessionId: principal.sessionId,
+      });
     } else {
+      if (!token) {
+        return c.json({ error: 'Missing Authorization header' }, 401);
+      }
       try {
         const supabase = getSupabase();
-        const { data: { user }, error } = await supabase.auth.getUser(token);
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser(token);
         if (error || !user) {
           return c.json({ error: 'Invalid or expired token' }, 401);
         }
       } catch {
         return c.json({ error: 'Authentication failed' }, 401);
       }
+      previewCredential = token;
+    }
+
+    if (!previewCredential) {
+      return c.json({ error: 'Authentication failed' }, 401);
     }
 
     // Set session cookie — host-only (no Domain= attribute) so the browser
@@ -76,10 +103,10 @@ getAuthToken.openapi(
     // path. Using Path=/ would create a SECOND cookie at a different scope, causing
     // both to be sent on /v1/p/* requests and doubling the Cookie header size,
     // which leads to HTTP 431 (Request Header Fields Too Large).
-    const encoded = encodeURIComponent(token);
+    const encoded = encodeURIComponent(previewCredential);
     c.header(
       'Set-Cookie',
-      `${PREVIEW_SESSION_COOKIE}=${encoded}; Path=/v1/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}`,
+      `${PREVIEW_SESSION_COOKIE}=${encoded}; Path=/v1/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=${PREVIEW_CREDENTIAL_MAX_AGE_SECONDS}`,
       { append: true },
     );
 

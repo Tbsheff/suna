@@ -22,13 +22,18 @@
  * failure — callers respond 401.
  */
 
-import { isKortixToken, isAccountToken, isServiceAccountToken } from '../shared/crypto';
-import { validateSecretKey } from '../repositories/api-keys';
+import {
+  isFreshBetterAuthSelfHost,
+  resolveBetterAuthHumanPrincipal,
+} from '../auth/better-auth-session';
+import { verifyPreviewCredential } from '../auth/preview-credential';
 import { validateAccountToken } from '../repositories/account-tokens';
+import { validateSecretKey } from '../repositories/api-keys';
 import { validateServiceAccountToken } from '../repositories/service-accounts';
+import { isAccountToken, isKortixToken, isServiceAccountToken } from '../shared/crypto';
 import { verifySupabaseJwt } from '../shared/jwt-verify';
-import { getSupabase } from '../shared/supabase';
 import { canAccessPreviewSandbox } from '../shared/preview-ownership';
+import { getSupabase } from '../shared/supabase';
 
 /**
  * Validate `token` and, if it grants access to `sandboxId`, return the
@@ -41,6 +46,16 @@ export async function authenticatePreviewPrincipal(
 ): Promise<string | null> {
   if (!token) return null;
   try {
+    const previewCredential = verifyPreviewCredential(token);
+    if (previewCredential) {
+      return (await canAccessPreviewSandbox({
+        previewSandboxId: sandboxId,
+        userId: previewCredential.userId,
+      }))
+        ? previewCredential.userId
+        : null;
+    }
+
     // CLI Personal Access Token — carries the minting user's real id.
     if (isAccountToken(token)) {
       const r = await validateAccountToken(token);
@@ -54,7 +69,10 @@ export async function authenticatePreviewPrincipal(
     if (isServiceAccountToken(token)) {
       const r = await validateServiceAccountToken(token);
       if (!r.isValid || !r.serviceAccountId) return null;
-      return (await canAccessPreviewSandbox({ previewSandboxId: sandboxId, userId: r.serviceAccountId }))
+      return (await canAccessPreviewSandbox({
+        previewSandboxId: sandboxId,
+        userId: r.serviceAccountId,
+      }))
         ? r.serviceAccountId
         : null;
     }
@@ -63,8 +81,24 @@ export async function authenticatePreviewPrincipal(
     if (isKortixToken(token)) {
       const r = await validateSecretKey(token);
       if (!r.isValid || !r.accountId) return null;
-      return (await canAccessPreviewSandbox({ previewSandboxId: sandboxId, accountId: r.accountId }))
+      return (await canAccessPreviewSandbox({
+        previewSandboxId: sandboxId,
+        accountId: r.accountId,
+      }))
         ? r.accountId
+        : null;
+    }
+
+    if (isFreshBetterAuthSelfHost()) {
+      const principal = await resolveBetterAuthHumanPrincipal(
+        new Headers({ Authorization: `Bearer ${token}` }),
+      );
+      if (!principal) return null;
+      return (await canAccessPreviewSandbox({
+        previewSandboxId: sandboxId,
+        userId: principal.userId,
+      }))
+        ? principal.userId
         : null;
     }
 
@@ -78,7 +112,10 @@ export async function authenticatePreviewPrincipal(
     if (local.reason !== 'no-keys' && local.reason !== 'no-key-for-kid') return null;
 
     const supabase = getSupabase();
-    const { data: { user }, error } = await supabase.auth.getUser(token);
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser(token);
     if (error || !user) return null;
     return (await canAccessPreviewSandbox({ previewSandboxId: sandboxId, userId: user.id }))
       ? user.id

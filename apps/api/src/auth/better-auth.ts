@@ -1,7 +1,8 @@
+import { drizzleAdapter } from '@better-auth/drizzle-adapter';
+import type { DB as BetterAuthDrizzleDb } from '@better-auth/drizzle-adapter';
+import { betterAuthAdapterSchema } from '@kortix/db';
 import { betterAuth } from 'better-auth';
 import { admin, bearer, jwt } from 'better-auth/plugins';
-import { drizzleAdapter } from '@better-auth/drizzle-adapter';
-import { betterAuthAdapterSchema } from '@kortix/db';
 import { config } from '../config';
 import { db } from '../shared/db';
 
@@ -14,6 +15,9 @@ export function parseBetterAuthList(value: string): string[] {
 
 type BetterAuthRuntime = {
   handler: (request: Request) => Response | Promise<Response>;
+  api: {
+    getSession: (args: { headers: Headers }) => Promise<unknown>;
+  };
 };
 
 let runtime: BetterAuthRuntime | null = null;
@@ -28,7 +32,7 @@ export function getBetterAuthRuntime() {
       basePath: '/v1/auth',
       secret: config.BETTER_AUTH_SECRET,
       trustedOrigins: parseBetterAuthList(config.BETTER_AUTH_TRUSTED_ORIGINS),
-      database: drizzleAdapter(db as any, {
+      database: drizzleAdapter(db as unknown as BetterAuthDrizzleDb, {
         provider: 'pg',
         schema: betterAuthAdapterSchema,
         camelCase: true,

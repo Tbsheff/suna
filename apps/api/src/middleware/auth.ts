@@ -1,19 +1,27 @@
-import { Context, Next } from 'hono';
+import type { Context, Next } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { validateSecretKey } from '../repositories/api-keys';
+import {
+  isFreshBetterAuthSelfHost,
+  resolveBetterAuthHumanPrincipal,
+} from '../auth/better-auth-session';
+import {
+  PREVIEW_CREDENTIAL_MAX_AGE_SECONDS,
+  PREVIEW_SESSION_COOKIE,
+  mintPreviewCredential,
+  verifyPreviewCredential,
+} from '../auth/preview-credential';
+import { applyAuthPrincipal, createHumanSessionPrincipal } from '../auth/principal';
+import { syncSsoMembership } from '../iam/sso-sync';
+import { setContextField } from '../lib/request-context';
+import { setSentryUser } from '../lib/sentry';
 import { validateAccountToken } from '../repositories/account-tokens';
+import { validateSecretKey } from '../repositories/api-keys';
 import { validateServiceAccountToken } from '../repositories/service-accounts';
-import { isKortixToken, isAccountToken, isServiceAccountToken } from '../shared/crypto';
+import { auditLoginFail, auditLoginSuccess } from '../shared/auth-audit';
+import { isAccountToken, isKortixToken, isServiceAccountToken } from '../shared/crypto';
+import { verifySupabaseJwt } from '../shared/jwt-verify';
 import { canAccessPreviewSandbox } from '../shared/preview-ownership';
 import { getSupabase } from '../shared/supabase';
-import { verifySupabaseJwt } from '../shared/jwt-verify';
-import { setSentryUser } from '../lib/sentry';
-import { setContextField } from '../lib/request-context';
-import { syncSsoMembership } from '../iam/sso-sync';
-import { auditLoginFail, auditLoginSuccess } from '../shared/auth-audit';
-import { applyAuthPrincipal, createHumanSessionPrincipal } from '../auth/principal';
-
-const PREVIEW_SESSION_COOKIE = '__preview_session';
 
 /**
  * Run SAML JIT provisioning for a Supabase-authenticated request. Cheap no-op
@@ -86,7 +94,9 @@ export async function apiKeyAuth(c: Context, next: Next) {
   const result = await validateSecretKey(token);
 
   if (!result.isValid) {
-    console.warn(`[apiKeyAuth] Token validation failed: ${result.error} | tokenPrefix="${token.slice(0, 20)}..." | path=${c.req.path} | ip=${c.req.header('x-forwarded-for') || c.req.header('x-real-ip') || 'unknown'}`);
+    console.warn(
+      `[apiKeyAuth] Token validation failed: ${result.error} | tokenPrefix="${token.slice(0, 20)}..." | path=${c.req.path} | ip=${c.req.header('x-forwarded-for') || c.req.header('x-real-ip') || 'unknown'}`,
+    );
     auditLoginFail({
       c,
       reason: result.error ?? 'invalid_api_key',
@@ -131,6 +141,15 @@ export async function supabaseAuth(c: Context, next: Next) {
   const authHeader = c.req.header('Authorization');
 
   if (!authHeader?.startsWith('Bearer ')) {
+    if (isFreshBetterAuthSelfHost()) {
+      if (await tryBetterAuthHumanSession(c, next)) return;
+      auditLoginFail({
+        c,
+        reason: 'missing_or_invalid_better_auth_session',
+        authType: 'better_auth',
+      });
+      throw new HTTPException(401, { message: 'Missing or invalid Better Auth session' });
+    }
     auditLoginFail({ c, reason: 'missing_auth_header' });
     throw new HTTPException(401, { message: 'Missing or invalid Authorization header' });
   }
@@ -239,26 +258,38 @@ export async function supabaseAuth(c: Context, next: Next) {
     return;
   }
 
+  if (isFreshBetterAuthSelfHost()) {
+    if (await tryBetterAuthHumanSession(c, next)) return;
+    // Fresh self-host deliberately does not dual-verify legacy Supabase JWTs:
+    // users must re-login through Better Auth after cutover.
+    auditLoginFail({ c, reason: 'invalid_better_auth_session', authType: 'better_auth' });
+    throw new HTTPException(401, { message: 'Invalid or expired Better Auth session' });
+  }
+
   // Fast path: verify JWT locally (no network roundtrip)
   const local = await verifySupabaseJwt(token);
   if (local.ok) {
-    applyAuthPrincipal(c, createHumanSessionPrincipal({
-      provider: 'supabase',
-      userId: local.userId,
-      email: local.email,
-      // Authenticator Assurance Level — 'aal1' = password-only,
-      // 'aal2' = MFA-verified. Surfaced for IAM policy conditions that
-      // require MFA on sensitive actions.
-      mfaAal: local.payload.aal,
-      // Session identity surfaced for the per-account session gate
-      // (idle/lifetime/force-logout). `iat` is the seconds-epoch the
-      // current access token was issued — Supabase keeps it constant
-      // across refreshes for the same root session.
-      sessionId: local.payload.session_id,
-      sessionIat: typeof (local.payload as { iat?: number }).iat === 'number'
-        ? (local.payload as { iat: number }).iat
-        : undefined,
-    }));
+    applyAuthPrincipal(
+      c,
+      createHumanSessionPrincipal({
+        provider: 'supabase',
+        userId: local.userId,
+        email: local.email,
+        // Authenticator Assurance Level — 'aal1' = password-only,
+        // 'aal2' = MFA-verified. Surfaced for IAM policy conditions that
+        // require MFA on sensitive actions.
+        mfaAal: local.payload.aal,
+        // Session identity surfaced for the per-account session gate
+        // (idle/lifetime/force-logout). `iat` is the seconds-epoch the
+        // current access token was issued — Supabase keeps it constant
+        // across refreshes for the same root session.
+        sessionId: local.payload.session_id,
+        sessionIat:
+          typeof (local.payload as { iat?: number }).iat === 'number'
+            ? (local.payload as { iat: number }).iat
+            : undefined,
+      }),
+    );
     // SAML JIT — provision the SSO user into their org before the request
     // proceeds (see jitSyncSso). Awaited so the org membership is committed
     // before any handler bootstraps a personal account for a member-less user.
@@ -303,11 +334,14 @@ export async function supabaseAuth(c: Context, next: Next) {
       throw new HTTPException(401, { message: 'Invalid or expired token' });
     }
 
-    applyAuthPrincipal(c, createHumanSessionPrincipal({
-      provider: 'supabase',
-      userId: user.id,
-      email: user.email || '',
-    }));
+    applyAuthPrincipal(
+      c,
+      createHumanSessionPrincipal({
+        provider: 'supabase',
+        userId: user.id,
+        email: user.email || '',
+      }),
+    );
     auditLoginSuccess({
       c,
       userId: user.id,
@@ -380,11 +414,25 @@ export async function combinedAuth(c: Context, next: Next) {
     // EventSource (SSE) also can't set headers, so provision-stream uses this.
     const url = new URL(c.req.url);
     const queryToken = url.searchParams.get('token');
-    if (queryToken && (
-      c.req.path.startsWith('/v1/p/') ||
-      c.req.path.includes('/provision-stream')
-    )) {
+    if (
+      queryToken &&
+      (c.req.path.startsWith('/v1/p/') || c.req.path.includes('/provision-stream'))
+    ) {
       token = queryToken;
+    }
+  }
+
+  // Determine if this is a preview proxy route (for cookie management)
+  const isPreviewRoute = c.req.path.startsWith('/v1/p/') || c.req.path === '/v1/p';
+
+  if (!token && isFreshBetterAuthSelfHost()) {
+    if (
+      await tryBetterAuthHumanSession(c, next, {
+        previewSandboxId,
+        setPreviewCredential: isPreviewRoute,
+      })
+    ) {
+      return;
     }
   }
 
@@ -393,16 +441,51 @@ export async function combinedAuth(c: Context, next: Next) {
     throw new HTTPException(401, { message: 'Missing authentication token' });
   }
 
-  // Determine if this is a preview proxy route (for cookie management)
-  const isPreviewRoute = c.req.path.startsWith('/v1/p/') || c.req.path === '/v1/p';
-
   // 0. Service-account bearer (non-human IAM principal) — mirrors the
   // supabaseAuth branch. MUST run before the generic Kortix-token branch:
   // `kortix_sa_` also matches the `kortix_` prefix, so without this check the
   // token falls into validateSecretKey and every combinedAuth-mounted route
   // (preview proxy, cron, secrets, providers, SSE) rejects service accounts
   // that supabaseAuth-mounted routes accept.
-  if (isServiceAccountToken(token)) {
+  if (token && isPreviewRoute) {
+    const previewCredential = verifyPreviewCredential(token);
+    if (previewCredential) {
+      if (
+        previewSandboxId &&
+        !(await canAccessPreviewSandbox({
+          previewSandboxId,
+          userId: previewCredential.userId,
+        }))
+      ) {
+        auditLoginFail({
+          c,
+          reason: 'preview_sandbox_not_authorized',
+          authType: 'preview',
+          userId: previewCredential.userId,
+        });
+        throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
+      }
+      applyAuthPrincipal(c, {
+        kind: 'preview_session',
+        authType: 'preview',
+        userId: previewCredential.userId,
+        sessionId: previewCredential.sessionId,
+        sentryUser: { id: previewCredential.userId },
+        requestContextFields: ['userId', 'sessionId'],
+      });
+      setPreviewSessionCookie(c, token);
+      auditLoginSuccess({
+        c,
+        userId: previewCredential.userId,
+        authType: 'preview',
+        metadata: { credential: 'opaque_preview_session' },
+      });
+      await next();
+      return;
+    }
+  }
+
+  if (token && isServiceAccountToken(token)) {
     const sa = await validateServiceAccountToken(token);
     if (!sa.isValid || !sa.serviceAccountId || !sa.accountId) {
       auditLoginFail({
@@ -444,7 +527,7 @@ export async function combinedAuth(c: Context, next: Next) {
   }
 
   // 1. CLI Personal Access Token — carries a real user_id.
-  if (isAccountToken(token)) {
+  if (token && isAccountToken(token)) {
     const patResult = await validateAccountToken(token);
     if (!patResult.isValid || !patResult.userId) {
       auditLoginFail({ c, reason: patResult.error ?? 'invalid_pat', authType: 'pat' });
@@ -480,7 +563,7 @@ export async function combinedAuth(c: Context, next: Next) {
   }
 
   // 2. Try Kortix token (kortix_ or kortix_sb_) — used by agents inside the sandbox
-  if (isKortixToken(token)) {
+  if (token && isKortixToken(token)) {
     const result = await validateSecretKey(token);
     if (!result.isValid) {
       auditLoginFail({
@@ -490,10 +573,13 @@ export async function combinedAuth(c: Context, next: Next) {
       });
       throw new HTTPException(401, { message: result.error || 'Invalid Kortix token' });
     }
-    if (previewSandboxId && !(await canAccessPreviewSandbox({
-      previewSandboxId,
-      accountId: result.accountId,
-    }))) {
+    if (
+      previewSandboxId &&
+      !(await canAccessPreviewSandbox({
+        previewSandboxId,
+        accountId: result.accountId,
+      }))
+    ) {
       auditLoginFail({
         c,
         reason: 'preview_sandbox_not_authorized',
@@ -524,13 +610,29 @@ export async function combinedAuth(c: Context, next: Next) {
     return;
   }
 
+  if (isFreshBetterAuthSelfHost()) {
+    if (
+      await tryBetterAuthHumanSession(c, next, {
+        previewSandboxId,
+        setPreviewCredential: isPreviewRoute,
+      })
+    ) {
+      return;
+    }
+    auditLoginFail({ c, reason: 'invalid_better_auth_session', authType: 'better_auth' });
+    throw new HTTPException(401, { message: 'Invalid or expired Better Auth session' });
+  }
+
   // 3. Try Supabase JWT — fast path: local verification (no network roundtrip)
   const local = await verifySupabaseJwt(token);
   if (local.ok) {
-    if (previewSandboxId && !(await canAccessPreviewSandbox({
-      previewSandboxId,
-      userId: local.userId,
-    }))) {
+    if (
+      previewSandboxId &&
+      !(await canAccessPreviewSandbox({
+        previewSandboxId,
+        userId: local.userId,
+      }))
+    ) {
       auditLoginFail({
         c,
         reason: 'preview_sandbox_not_authorized',
@@ -539,11 +641,14 @@ export async function combinedAuth(c: Context, next: Next) {
       });
       throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
     }
-    applyAuthPrincipal(c, createHumanSessionPrincipal({
-      provider: 'supabase',
-      userId: local.userId,
-      email: local.email,
-    }));
+    applyAuthPrincipal(
+      c,
+      createHumanSessionPrincipal({
+        provider: 'supabase',
+        userId: local.userId,
+        email: local.email,
+      }),
+    );
     if (isPreviewRoute) setPreviewSessionCookie(c, token);
     auditLoginSuccess({
       c,
@@ -571,7 +676,10 @@ export async function combinedAuth(c: Context, next: Next) {
   // JWKS not yet loaded — fall back to network getUser() call
   try {
     const supabase = getSupabase();
-    const { data: { user }, error } = await supabase.auth.getUser(token);
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser(token);
 
     if (error || !user) {
       auditLoginFail({
@@ -582,10 +690,13 @@ export async function combinedAuth(c: Context, next: Next) {
       throw new HTTPException(401, { message: 'Invalid or expired token' });
     }
 
-    if (previewSandboxId && !(await canAccessPreviewSandbox({
-      previewSandboxId,
-      userId: user.id,
-    }))) {
+    if (
+      previewSandboxId &&
+      !(await canAccessPreviewSandbox({
+        previewSandboxId,
+        userId: user.id,
+      }))
+    ) {
       auditLoginFail({
         c,
         reason: 'preview_sandbox_not_authorized',
@@ -595,11 +706,14 @@ export async function combinedAuth(c: Context, next: Next) {
       throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
     }
 
-    applyAuthPrincipal(c, createHumanSessionPrincipal({
-      provider: 'supabase',
-      userId: user.id,
-      email: user.email || '',
-    }));
+    applyAuthPrincipal(
+      c,
+      createHumanSessionPrincipal({
+        provider: 'supabase',
+        userId: user.id,
+        email: user.email || '',
+      }),
+    );
     if (isPreviewRoute) setPreviewSessionCookie(c, token);
     auditLoginSuccess({
       c,
@@ -630,9 +744,67 @@ function setPreviewSessionCookie(c: Context, token: string) {
   const encoded = encodeURIComponent(token);
   c.header(
     'Set-Cookie',
-    `${PREVIEW_SESSION_COOKIE}=${encoded}; Path=/v1/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600`,
+    `${PREVIEW_SESSION_COOKIE}=${encoded}; Path=/v1/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=${PREVIEW_CREDENTIAL_MAX_AGE_SECONDS}`,
     { append: true },
   );
+}
+
+async function tryBetterAuthHumanSession(
+  c: Context,
+  next: Next,
+  opts: {
+    previewSandboxId?: string | null;
+    setPreviewCredential?: boolean;
+  } = {},
+): Promise<boolean> {
+  try {
+    const principal = await resolveBetterAuthHumanPrincipal(c.req.raw.headers);
+    if (!principal) return false;
+
+    if (
+      opts.previewSandboxId &&
+      !(await canAccessPreviewSandbox({
+        previewSandboxId: opts.previewSandboxId,
+        userId: principal.userId,
+      }))
+    ) {
+      auditLoginFail({
+        c,
+        reason: 'preview_sandbox_not_authorized',
+        authType: 'better_auth',
+        userId: principal.userId,
+      });
+      throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
+    }
+
+    applyAuthPrincipal(c, principal);
+    if (opts.setPreviewCredential) {
+      setPreviewSessionCookie(
+        c,
+        mintPreviewCredential({
+          userId: principal.userId,
+          sessionId: principal.sessionId,
+        }),
+      );
+    }
+    auditLoginSuccess({
+      c,
+      userId: principal.userId,
+      authType: 'better_auth',
+      metadata: {
+        verify_path: 'better_auth_session',
+        aal: null,
+        aal_reason: 'unavailable_until_better_auth_mfa',
+      },
+    });
+    await next();
+    return true;
+  } catch (err) {
+    if (err instanceof HTTPException) throw err;
+    console.warn('[auth] Better Auth session verification failed', err);
+    auditLoginFail({ c, reason: 'better_auth_session_error', authType: 'better_auth' });
+    throw new HTTPException(401, { message: 'Invalid or expired Better Auth session' });
+  }
 }
 
 function extractPreviewSandboxId(path: string): string | null {

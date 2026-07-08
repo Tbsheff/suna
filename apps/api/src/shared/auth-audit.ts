@@ -19,9 +19,7 @@ import { recordAuditEvent } from './audit';
 
 function clientIp(c: Context): string | null {
   return (
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    c.req.header('x-real-ip') ||
-    null
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || null
   );
 }
 
@@ -45,7 +43,7 @@ export function auditLoginSuccess(args: {
   c: Context;
   userId: string;
   accountId?: string | null;
-  authType: 'supabase' | 'better_auth' | 'pat' | 'apiKey' | 'service_account';
+  authType: 'supabase' | 'better_auth' | 'pat' | 'apiKey' | 'service_account' | 'preview';
   metadata?: Record<string, unknown>;
 }): void {
   fireAndForget(

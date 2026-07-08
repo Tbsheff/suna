@@ -1,0 +1,177 @@
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { Hono } from 'hono';
+
+const BETTER_AUTH_USER_ID = '018f3f2a-4a2b-7b12-9cde-123456789abc';
+let betterAuthEnabled = true;
+let betterAuthPrincipal: {
+  kind: 'human_session';
+  provider: 'better_auth';
+  userId: string;
+  userEmail: string;
+  authType: 'better_auth';
+  sessionId: string;
+  sessionIat: number;
+  sentryUser: { id: string; email: string };
+  requestContextFields: ['userId', 'userEmail'];
+} | null = null;
+let supabaseVerifyCalls = 0;
+
+mock.module('../auth/better-auth-session', () => ({
+  isFreshBetterAuthSelfHost: () => betterAuthEnabled,
+  resolveBetterAuthHumanPrincipal: async (headers: Headers) => {
+    const hasCookie = headers.get('cookie')?.includes('better-auth.session_token=valid');
+    const hasBearer = headers.get('authorization') === 'Bearer ba-token';
+    if (!hasCookie && !hasBearer) return null;
+    return betterAuthPrincipal;
+  },
+}));
+
+mock.module('../shared/crypto', () => ({
+  isAccountToken: (t: string) => t.startsWith('kortix_pat_'),
+  isServiceAccountToken: (t: string) => t.startsWith('kortix_sa_'),
+  isKortixToken: (t: string) => t.startsWith('kortix_'),
+}));
+
+mock.module('../repositories/service-accounts', () => ({
+  validateServiceAccountToken: async () => ({ isValid: false, error: 'invalid' }),
+}));
+
+mock.module('../repositories/api-keys', () => ({
+  validateSecretKey: async () => ({ isValid: false, error: 'invalid' }),
+}));
+
+mock.module('../repositories/account-tokens', () => ({
+  validateAccountToken: async () => ({ isValid: false, error: 'invalid' }),
+}));
+
+mock.module('../shared/jwt-verify', () => ({
+  verifySupabaseJwt: async () => {
+    supabaseVerifyCalls += 1;
+    return { ok: false, reason: 'invalid' };
+  },
+}));
+
+mock.module('../shared/supabase', () => ({
+  getSupabase: () => ({
+    auth: {
+      getUser: async () => ({ data: { user: null }, error: { message: 'invalid' } }),
+    },
+  }),
+}));
+
+mock.module('../shared/preview-ownership', () => ({
+  canAccessPreviewSandbox: async ({ userId }: { userId?: string }) =>
+    userId === BETTER_AUTH_USER_ID,
+}));
+
+mock.module('../shared/auth-audit', () => ({
+  auditLoginSuccess: () => {},
+  auditLoginFail: () => {},
+}));
+
+mock.module('../lib/sentry', () => ({ setSentryUser: () => {} }));
+mock.module('../lib/request-context', () => ({ setContextField: () => {} }));
+mock.module('../iam/sso-sync', () => ({ syncSsoMembership: async () => {} }));
+
+mock.module('../config', () => ({
+  config: {
+    API_KEY_SECRET: 'test-api-key-secret-for-preview-credentials',
+    KORTIX_AUTH_PROVIDER: 'better_auth',
+    KORTIX_AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
+  },
+}));
+
+const { combinedAuth, supabaseAuth } = await import('../middleware/auth');
+
+function appWith(middleware: typeof combinedAuth) {
+  const app = new Hono();
+  app.use('/*', middleware);
+  app.get('/probe', (c) =>
+    c.json({
+      userId: c.get('userId' as never),
+      userEmail: c.get('userEmail' as never),
+      authType: c.get('authType' as never),
+      sessionId: c.get('sessionId' as never),
+      sessionIat: c.get('sessionIat' as never),
+    }),
+  );
+  app.get('/v1/p/:sandboxId/:port/*', (c) =>
+    c.json({
+      userId: c.get('userId' as never),
+      authType: c.get('authType' as never),
+      sessionId: c.get('sessionId' as never),
+    }),
+  );
+  return app;
+}
+
+beforeEach(() => {
+  betterAuthEnabled = true;
+  betterAuthPrincipal = {
+    kind: 'human_session',
+    provider: 'better_auth',
+    userId: BETTER_AUTH_USER_ID,
+    userEmail: 'owner@example.com',
+    authType: 'better_auth',
+    sessionId: 'ba-session-1',
+    sessionIat: 1_700_000_000,
+    sentryUser: { id: BETTER_AUTH_USER_ID, email: 'owner@example.com' },
+    requestContextFields: ['userId', 'userEmail'],
+  };
+  supabaseVerifyCalls = 0;
+});
+
+describe('Better Auth middleware handoff', () => {
+  test('supabaseAuth accepts Better Auth browser cookies in fresh self-host', async () => {
+    const res = await appWith(supabaseAuth).request('/probe', {
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      userId: BETTER_AUTH_USER_ID,
+      userEmail: 'owner@example.com',
+      authType: 'better_auth',
+      sessionId: 'ba-session-1',
+      sessionIat: 1_700_000_000,
+    });
+  });
+
+  test('combinedAuth accepts Better Auth browser cookies before missing-token rejection', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).authType).toBe('better_auth');
+  });
+
+  test('combinedAuth accepts Better Auth bearer fallback without Supabase verification', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Authorization: 'Bearer ba-token' },
+    });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).authType).toBe('better_auth');
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('fresh self-host rejects legacy Supabase JWTs predictably', async () => {
+    const res = await appWith(supabaseAuth).request('/probe', {
+      headers: { Authorization: 'Bearer legacy-supabase-jwt' },
+    });
+
+    expect(res.status).toBe(401);
+    expect(await res.text()).toContain('Invalid or expired Better Auth session');
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('preview routes mint an opaque preview credential from Better Auth cookies', async () => {
+    const res = await appWith(combinedAuth).request('/v1/p/sandbox-1/8000/status', {
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
+  });
+});
