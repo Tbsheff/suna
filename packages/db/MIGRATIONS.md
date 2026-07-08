@@ -136,6 +136,12 @@ docker run --rm -e DATABASE_URL="postgres://…" kortix/kortix-api \
 
 In docker-compose, make this a `migrate` service the `api` service `depends_on`. Prerequisite: your database must already have the Supabase Auth + Basejump objects the schema references.
 
+For fresh Better Auth self-host
+(`KORTIX_AUTH_PROVIDER=better_auth` +
+`KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`), the normal `up` path performs
+the same no-GoTrue compatibility bootstrap before applying migrations. Operators
+do not need a separate Supabase Auth service just to create `auth.users`.
+
 ### Preview branches share the dev database
 
 There is no separate preview database. Consequences:

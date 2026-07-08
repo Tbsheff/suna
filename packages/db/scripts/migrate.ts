@@ -277,6 +277,9 @@ async function main() {
 
   switch (cmd) {
     case 'up':
+      if (resolveAuthBootstrapMode() === 'better_auth_fresh_self_host') {
+        await selfHostBootstrapIfFresh(databaseUrl);
+      }
       await autoBaselineIfNeeded(base, databaseUrl);
       await runner({ ...base, direction: 'up', count: Number.POSITIVE_INFINITY });
       return;
