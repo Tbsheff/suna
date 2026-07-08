@@ -45,9 +45,8 @@ Better Auth Bearer and JWT plugins solve different jobs. Bearer is for API reque
 - [ ] Preview auth credential mint/refresh behavior is specified separately from normal app API auth.
 
 ## Done summary
-
-_Not started._
-
+Defined the provider-neutral auth principal contract and Better Auth/Supabase env boundary for the self-host migration. Existing Supabase middleware behavior remains intact while human-session success paths now go through the principal facade, and the contract records UUID user IDs, context-field mapping, browser API auth behavior, and preview credential expectations.
 ## Evidence
-
-_Not started._
+- Commits: 7458538, 7805e0682bd64c71d019f81ee0e5ac49bcefbb7a
+- Tests: source ~/.nvm/nvm.sh && nvm use 22.22.0 && pnpm --filter kortix-api typecheck, bun test apps/api/src/__tests__/unit-auth-principal-contract.test.ts, env -i ... KORTIX_AUTH_PROVIDER=better_auth KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host ... bun -e import config smoke, env -i ... KORTIX_AUTH_PROVIDER=supabase KORTIX_AUTH_DEPLOYMENT_MODE=dev ... bun -e import config smoke, env -i ... KORTIX_AUTH_PROVIDER=better_auth KORTIX_AUTH_DEPLOYMENT_MODE=dev ... bun -e import config smoke (expected failure), git diff --check
+- PRs:
