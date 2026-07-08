@@ -6,7 +6,7 @@ satisfies: [R1, R6, R11, R14, R16]
 Update the self-host CLI generator so fresh installs use normal Postgres and Better Auth, not Supabase Auth/REST/Kong. The generated runtime should expose the new auth/env contract and continue to run migrations before the API serves traffic.
 
 **Size:** M
-**Files:** `apps/cli/src/commands/self-host.ts`, `packages/db/scripts/migrate.ts`, `apps/cli/README.md`, `apps/cli/DESIGN.md`, `apps/cli/scripts/self-host-e2e/*`, generated env/compose tests.
+**Files:** `apps/cli/src/commands/self-host.ts`, `apps/cli/README.md`, `apps/cli/DESIGN.md`, `apps/cli/scripts/self-host-e2e/*`, generated env/compose tests.
 
 ## Approach
 - Replace `supabase-db` image/topology with a normal Postgres service or a clearly named `postgres` service.
@@ -15,7 +15,8 @@ Update the self-host CLI generator so fresh installs use normal Postgres and Bet
 - Add or preserve an auth-only self-host smoke path that stops before sandbox provisioning and does not require Daytona credentials.
 - Generate auth-only mode config that disables sandbox providers or makes sandbox validation non-fatal so the API can start for auth smoke checks.
 - Ensure generated frontend env exposes Better Auth/API config and does not require Supabase public URL or anon key for the shipped web bundle.
-- Update migration dependencies so `kortix-migrate` waits on Postgres and the new bootstrap path rather than `auth.users` from GoTrue.
+- Wire the generated migrator to the task 2 `packages/db/scripts/migrate.ts up` behavior: with `KORTIX_AUTH_PROVIDER=better_auth` and `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`, it runs the no-GoTrue `better_auth_fresh_self_host` bootstrap shims automatically.
+- For auth-only generated config, prefer `ALLOWED_SANDBOX_PROVIDERS=none` so startup treats sandbox credentials as non-fatal and sandbox-dependent routes return the existing unavailable response.
 - Keep old Supabase runtime only if explicitly added as a legacy migration mode, not the default fresh install path.
 
 ## Investigation targets
@@ -24,7 +25,6 @@ Update the self-host CLI generator so fresh installs use normal Postgres and Bet
 - `apps/cli/src/commands/self-host.ts:887` — generated Supabase compose topology.
 - `apps/cli/src/commands/self-host.ts:1098` — Supabase roles/auth schema bootstrap.
 - `apps/cli/src/commands/self-host.ts:1308` — Supabase JWT generation.
-- `packages/db/scripts/migrate.ts:122` — migration dependency on `auth.users`.
 - `apps/web/src/lib/env-config.ts:28` — current public Supabase env.
 
 **Optional**
@@ -32,17 +32,18 @@ Update the self-host CLI generator so fresh installs use normal Postgres and Bet
 - `tests/e2e/helpers/self-host.ts:38` — expected container names.
 
 ## Key context
-Removing Supabase services before Better Auth setup/bootstrap/web auth works will break E2E. This task depends on runtime, API middleware, web auth, and owner bootstrap for that reason.
+Removing Supabase services before Better Auth setup/bootstrap/web auth works will break E2E. This task depends on runtime, API middleware, web auth, and owner bootstrap for that reason. Task 2 already made the DB migrator understand fresh Better Auth self-host mode; this task should generate env/compose that selects that existing path, not reimplement migration bootstrap logic.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names and the cookie-first browser auth contract, not only a conceptual env boundary. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 used `better_auth_fresh_self_host` bootstrap shims and `ALLOWED_SANDBOX_PROVIDERS=none`/provider-unavailable behavior, not a future CLI-owned migration rewrite. -->
 
 ## Acceptance
 - [ ] Generated compose has Postgres, API, web, migrator, and existing non-auth services but no GoTrue/PostgREST/Kong in the fresh path.
 - [ ] Generated `.env` uses Better Auth and database variables instead of Supabase public/admin variables.
-- [ ] DB init no longer creates Supabase-only roles or assumes GoTrue owns `auth.users`.
+- [ ] Generated DB init invokes the existing fresh Better Auth migrator path and does not wait on GoTrue; any `auth`, `basejump`, or Supabase role objects are only the deliberate compatibility shims installed by task 2.
 - [ ] Existing `kortix self-host` commands still start, stop, configure, and report status for the new service names.
 - [ ] Self-host scripts expose an auth-only smoke mode for Postgres, Better Auth, owner bootstrap, login, accounts, and projects without Daytona credentials.
-- [ ] Auth-only generated config starts the API with sandbox provisioning disabled or clearly unavailable, not fatal.
+- [ ] Auth-only generated config starts the API with sandbox provisioning disabled (`ALLOWED_SANDBOX_PROVIDERS=none`) or clearly unavailable, not fatal.
 - [ ] Generated frontend/API env matches the cookie-first `BROWSER_API_AUTH_CONTRACT` from task 1 and any fallback implemented in task 4.
 
 ## Done summary

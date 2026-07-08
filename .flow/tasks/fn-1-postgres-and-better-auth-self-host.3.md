@@ -35,6 +35,7 @@ Switch API human-session verification from Supabase-specific JWT/client calls to
 This is the highest-risk API task. A confused token-class branch can become either a lockout or privilege escalation. Tests should assert token classes separately rather than only happy-path login.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 used `createHumanSessionPrincipal`, `applyAuthPrincipal`, `BROWSER_API_AUTH_CONTRACT`, and `PREVIEW_AUTH_CREDENTIAL_CONTRACT` instead of a generic unnamed facade/undecided auth mode. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 already mounts Better Auth's runtime handler from `apps/api/src/auth/better-auth.ts` under `/v1/auth/*`; this task wires normal API middleware/session principal verification rather than remounting auth routes. -->
 
 ## Acceptance
 - [ ] Better Auth human sessions/bearer tokens populate downstream context through `applyAuthPrincipal`, matching `AUTH_CONTEXT_FIELD_MATRIX` where still required.

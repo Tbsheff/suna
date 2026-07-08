@@ -30,6 +30,7 @@ Replace first-owner setup with Better Auth admin/user creation and preserve Kort
 The owner bootstrap route is public by design only while setup is incomplete. Preserve that gate carefully when swapping auth providers.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 used `isUuidCompatibleUserId` / `UUID_COMPATIBLE_USER_ID_PATTERN` for Better Auth IDs, not an unspecified UUID check. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 enabled Better Auth's Admin plugin in `getBetterAuthRuntime()` and stores users in the Drizzle `betterAuthUser` table with UUID primary keys; owner bootstrap should consume that runtime/schema instead of introducing a separate user store. -->
 
 ## Acceptance
 - [ ] Fresh self-host can create the first owner without Supabase admin APIs.

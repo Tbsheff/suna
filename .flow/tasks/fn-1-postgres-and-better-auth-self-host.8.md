@@ -14,11 +14,11 @@ Update documentation, env templates, and user/operator messaging so the new self
 - Document cutover semantics: backup first, existing sessions invalidated, password/hash/OAuth/MFA/SSO migration limitations, and rollback expectations.
 - Update security docs to explain cookie/session/bearer/JWT/API-key boundaries.
 - Update auth UI/operator messaging for disabled/deferred OAuth, MFA, SSO, mobile, and storage replacement scope.
-- Document whether `auth`, `storage`, `basejump`, and JWT-helper compatibility shims remain and why.
-- Document the Better Auth table namespace, preferably `better_auth`, and how backups/migrations should treat it.
+- Document that task 2 leaves intentional fresh self-host compatibility shims for `auth.users`, `auth.uid()`, `auth.role()`, `basejump.account_user`, and Supabase roles, skips Supabase-only `pg_net`, and best-effort skips absent Supabase Storage seed statements.
+- Document the Better Auth table namespace as `better_auth`, and how backups/migrations should treat the repo-owned `betterAuthAdapterSchema` tables.
 - Document the auth-only self-host smoke command separately from the full sandbox/Daytona E2E path.
 - Document auth-provider/deployment modes and which deployments still use Supabase until a separate cutover.
-- Document sandbox-disabled auth-only behavior and expected unavailable errors for sandbox-dependent endpoints.
+- Document sandbox-disabled auth-only behavior using `ALLOWED_SANDBOX_PROVIDERS=none` and the expected `SANDBOX_PROVIDERS_UNAVAILABLE`/503 errors for sandbox-dependent endpoints.
 - Ensure Better Auth secrets follow existing secret-management/dotenvx policy and examples do not encourage tracked plaintext secrets.
 - Add an ADR such as `docs/adr/006-postgres-better-auth-runtime.md` if the repo's ADR pattern supports it.
 
@@ -42,15 +42,16 @@ Any visible auth/settings messaging should be terse and operational: tell users 
 Docs are part of the acceptance for the runtime migration because stale Supabase env names and setup commands will make fresh installs fail even when code is correct.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names plus `BROWSER_API_AUTH_CONTRACT` and `PREVIEW_AUTH_CREDENTIAL_CONTRACT`, not only high-level documentation topics. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 shipped the concrete `better_auth` schema, no-GoTrue migration bootstrap shims, CORS trusted-origin handling, and provider-unavailable auth-only behavior; docs should describe those actual names and behaviors. -->
 
 ## Acceptance
 - [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.
-- [ ] DB migration docs no longer require Supabase Auth objects for the fresh path, or clearly label any legacy shims.
+- [ ] DB migration docs explain that fresh Better Auth self-host does not require GoTrue, while the task 2 `auth`/`basejump`/role objects are intentional compatibility shims.
 - [ ] Security/testing docs use provider-neutral principal terminology from `AUTH_PRINCIPAL_KINDS` instead of “Supabase JWT” for human auth.
 - [ ] OAuth, MFA, SSO, mobile, and storage replacement status is documented as supported, disabled, or deferred with next-step guidance.
 - [ ] Better Auth schema namespace and auth-only smoke verification are documented.
 - [ ] Better Auth secret generation/storage follows the existing secret-management/dotenvx policy.
-- [ ] Auth-provider mode and auth-only sandbox-disabled behavior are documented.
+- [ ] Auth-provider mode and auth-only sandbox-disabled behavior, including `ALLOWED_SANDBOX_PROVIDERS=none` and `SANDBOX_PROVIDERS_UNAVAILABLE`, are documented.
 
 ## Done summary
 

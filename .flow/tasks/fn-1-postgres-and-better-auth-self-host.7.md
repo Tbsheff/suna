@@ -15,7 +15,7 @@ Replace Supabase-coupled test fixtures, auth helpers, and self-host E2E checks w
 - Add middleware matrix coverage for `AUTH_PRINCIPAL_KINDS`: Better Auth human cookie/session or short-lived bearer, PAT, service account, sandbox token, Kortix API key, preview session, invalid token, and legacy Supabase JWT behavior.
 - Test `authenticatedFetch` under the cookie-first `BROWSER_API_AUTH_CONTRACT`, including that Better Auth cookie mode does not synthesize a pre-request 401 merely because no bearer token exists.
 - Test preview credential mint/refresh against `PREVIEW_AUTH_CREDENTIAL_CONTRACT` for Hono preview auth, subdomain preview where applicable, and WebSocket upgrade token handling.
-- Add an auth-only self-host smoke check that does not require Daytona credentials, including proof that the API starts with sandbox provisioning disabled or unavailable. Keep the full E2E path documented for sandbox-capable environments.
+- Add an auth-only self-host smoke check that does not require Daytona credentials, including proof that the API starts with `ALLOWED_SANDBOX_PROVIDERS=none` or no provider keys and that sandbox provisioning returns `SANDBOX_PROVIDERS_UNAVAILABLE`/503 instead of blocking startup. Keep the full E2E path documented for sandbox-capable environments.
 - Keep cleanup/gc helpers from deleting `auth.users` directly unless a legacy migration test intentionally owns that path.
 
 ## Investigation targets
@@ -35,6 +35,7 @@ Replace Supabase-coupled test fixtures, auth helpers, and self-host E2E checks w
 Do not only test web happy path. The API auth taxonomy is the risky surface and needs separate assertions for each token class.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped `AUTH_PRINCIPAL_KINDS`, `BROWSER_API_AUTH_CONTRACT`, and `PREVIEW_AUTH_CREDENTIAL_CONTRACT`, not an unnamed/undecided test taxonomy. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 made provider-disabled startup non-fatal in fresh Better Auth self-host and routes no-provider session creation through `SANDBOX_PROVIDERS_UNAVAILABLE`; tests should assert that actual behavior. -->
 
 ## Acceptance
 - [ ] Tests can synthesize and authenticate Better Auth users without Supabase admin APIs.
@@ -43,7 +44,7 @@ Do not only test web happy path. The API auth taxonomy is the risky surface and 
 - [ ] Browser API calls are tested under the cookie-first `BROWSER_API_AUTH_CONTRACT`.
 - [ ] Preview iframe/proxy/WebSocket paths are tested with the opaque preview credential flow from `PREVIEW_AUTH_CREDENTIAL_CONTRACT`.
 - [ ] Auth-only self-host smoke passes without Daytona credentials, while the full E2E declares its sandbox credential requirements.
-- [ ] Sandbox-dependent endpoints return clear unavailable errors in auth-only mode instead of preventing API startup.
+- [ ] Sandbox-dependent endpoints return the existing `SANDBOX_PROVIDERS_UNAVAILABLE`/503 unavailable error in auth-only mode instead of preventing API startup.
 - [ ] Test docs/env names no longer require Supabase for fresh self-host auth runs.
 
 ## Done summary
