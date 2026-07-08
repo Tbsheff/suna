@@ -1,4 +1,4 @@
-import { test, expect } from 'bun:test';
+import { afterEach, test, expect } from 'bun:test';
 import {
 	buildAuthHeaders,
 	isStreamingRequest,
@@ -6,6 +6,13 @@ import {
 	withDefaultTimeout,
 	withTokenRetry,
 } from './auth-core';
+import {
+	getAuthToken,
+	getAuthTokenWithRetry,
+	getSupabaseAccessToken,
+	getSupabaseAccessTokenWithRetry,
+} from './auth';
+import { configureKortix, platformConfig } from './config';
 
 // These tests deliberately target `auth-core.ts` — the pure implementation —
 // NOT `./auth`. Several suites in this package register process-wide
@@ -15,6 +22,10 @@ import {
 // versions — this bit us on CI while passing locally). `auth.ts` is a thin
 // delegating shell over these functions; nothing mocks `auth-core`, so the
 // semantics pinned here are always the real ones.
+
+afterEach(() => {
+	configureKortix({ backendUrl: '', getToken: async () => null });
+});
 
 // ── withTokenRetry — actually retries now (previously accepted attempts/
 // baseDelayMs/invalidateBetweenAttempts and silently ignored all three) ──────
@@ -128,4 +139,18 @@ test('the synthetic 401 is a JSON fetch-semantics Response (no network call impl
 	const res = syntheticUnauthenticatedResponse();
 	expect(res.status).toBe(401);
 	expect(await res.json()).toEqual({ error: 'Not authenticated' });
+});
+
+test('compat token helper names return no human bearer in Better Auth cookie mode', async () => {
+	configureKortix({
+		backendUrl: 'http://api.test/v1',
+		getToken: async () => null,
+		browserAuthMode: 'cookie',
+	});
+
+	expect(platformConfig().browserAuthMode).toBe('cookie');
+	expect(await getSupabaseAccessToken()).toBeNull();
+	expect(await getAuthToken()).toBeNull();
+	expect(await getSupabaseAccessTokenWithRetry({ attempts: 2, baseDelayMs: 0 })).toBeNull();
+	expect(await getAuthTokenWithRetry({ attempts: 2, baseDelayMs: 0 })).toBeNull();
 });

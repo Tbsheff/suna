@@ -2,8 +2,8 @@
  * UI e2e for the workspace-less sandbox-templates refactor.
  *
  * Mirrors the auth pattern from `08-accounts-project-access.spec.ts`:
- * provisions a fresh Supabase user via the admin API, signs them in to get a
- * session, then drives the Next dashboard. We verify the Customize → Sandbox
+ * provisions a fresh Better Auth user, signs them in for an API-compatible
+ * test bearer, then drives the Next dashboard. We verify the Customize → Sandbox
  * panel:
  *
  *   1. Provision a Freestyle-backed project for the test user.
@@ -14,8 +14,7 @@
  *   4. Create a project template and click Rebuild; expect the build API call
  *      → 202 and no client console error.
  *
- * Designed for the local-dev stack (Next on :3000, API on :8008, Supabase on
- * :54321).
+ * Designed for the local-dev/self-host stack (Next on :3000, API on :8008).
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -31,10 +30,9 @@ import { createApiResultClient } from '../helpers/http';
 import { seedSelfHostedProject } from '../helpers/self-host';
 
 const apiBase = process.env.E2E_API_URL || 'http://localhost:8008/v1';
-const supabaseUrl = process.env.E2E_SUPABASE_URL || 'http://127.0.0.1:54321';
 const password = 'E2eSandboxTpl123!';
 const api = createApiResultClient(apiBase);
-const authOptions = { supabaseUrl, password };
+const authOptions = { apiUrl: apiBase, password };
 
 interface AccountSummary {
   account_id: string;

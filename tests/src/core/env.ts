@@ -17,7 +17,9 @@ export interface Capabilities {
   freestyle: boolean;
   /** Stripe test-mode billing wired (webhook secret present). */
   stripe: boolean;
-  /** Supabase service-role admin available (mint/confirm users). */
+  /** Better Auth fresh self-host user synthesis available. */
+  betterAuth: boolean;
+  /** Legacy Supabase service-role admin available (mint/confirm users). */
   supabaseAdmin: boolean;
   /** Direct DB access for GC of orphans + role states with no route. */
   database: boolean;
@@ -34,6 +36,8 @@ export interface Env {
   baseUrl: string;
   /** LLM gateway base — separate host, NOT /v1-suffixed. e.g. https://gateway-dev.kortix.com */
   gatewayUrl: string;
+  authProvider: "better_auth" | "supabase";
+  /** Legacy Supabase base, used only when authProvider=supabase. */
   supabaseUrl: string;
   supabaseAnonKey: string | null;
   supabaseServiceRoleKey: string | null;
@@ -122,6 +126,9 @@ export function loadEnv(): Env {
   const stripeSecretKey = pick("KE2E_STRIPE_SECRET_KEY");
   const stripeWebhookSecret = pick("KE2E_STRIPE_WEBHOOK_SECRET");
   const liveConfirm = pick("KE2E_LIVE_CONFIRM");
+  const authProvider = pick("KE2E_AUTH_PROVIDER", "E2E_AUTH_PROVIDER", "KORTIX_AUTH_PROVIDER") === "supabase"
+    ? "supabase"
+    : "better_auth";
   const target = inferTarget(apiUrl);
   const gatewayUrl = stripTrailingSlash(
     pick("KE2E_GATEWAY_URL") ||
@@ -136,6 +143,7 @@ export function loadEnv(): Env {
     daytona: pick("KE2E_CAP_DAYTONA") !== "0",
     freestyle: pick("KE2E_CAP_FREESTYLE") !== "0",
     stripe: stripeSecretKey != null,
+    betterAuth: authProvider === "better_auth",
     supabaseAdmin: supabaseServiceRoleKey != null,
     database: databaseUrl != null,
     admin: adminToken != null,
@@ -146,6 +154,7 @@ export function loadEnv(): Env {
     apiUrl,
     baseUrl,
     gatewayUrl,
+    authProvider,
     supabaseUrl,
     supabaseAnonKey,
     supabaseServiceRoleKey,

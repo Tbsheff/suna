@@ -6,11 +6,10 @@ import { seedSelfHostedProject } from '../helpers/self-host';
 import { selectAccountForUi } from '../helpers/ui';
 
 const apiBase = process.env.E2E_API_URL || 'http://localhost:13738/v1';
-const supabaseUrl = process.env.E2E_SUPABASE_URL || 'http://localhost:13740';
 const password = 'E2eAccountAccess123!';
 const api = createApiJsonClient(apiBase);
 const apiStatus = createApiStatusClient(apiBase);
-const authOptions = { supabaseUrl, password };
+const authOptions = { apiUrl: apiBase, password };
 
 type AccountRole = 'owner' | 'admin' | 'member';
 type ProjectRole = 'manager' | 'editor' | 'user';

@@ -5,13 +5,12 @@ import { createAuthUser, installBrowserSession, signIn } from '../helpers/sessio
 import { selectAccountForUi } from '../helpers/ui';
 
 const apiBase = process.env.E2E_API_URL || 'http://localhost:13738/v1';
-const supabaseUrl = process.env.E2E_SUPABASE_URL || 'http://localhost:13740';
 const password = process.env.E2E_BOUNDARY_PASSWORD || 'E2eBoundary123!';
 const runBoundaryTests = process.env.E2E_ENABLE_GOLDEN_PATHS === '1';
 const enforceSlos = process.env.E2E_ENFORCE_SLOS === '1';
 const api = createApiJsonClient(apiBase);
 const apiStatus = createApiStatusClient(apiBase);
-const authOptions = { supabaseUrl, password };
+const authOptions = { apiUrl: apiBase, password };
 
 interface AccountSummary {
   account_id: string;

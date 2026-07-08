@@ -2,18 +2,18 @@ import { test, expect } from '@playwright/test';
 
 const frontendUrl = process.env.E2E_BASE_URL || 'http://localhost:13737';
 const apiUrl = process.env.E2E_API_URL || 'http://localhost:13738/v1';
-const supabaseUrl = process.env.E2E_SUPABASE_URL || 'http://localhost:13740';
 
 test.describe('03 — Frontend runtime configuration', () => {
-  test('runtime config has correct Supabase URL (not placeholder)', async () => {
+  test('runtime config selects fresh Better Auth', async () => {
     const res = await fetch(`${frontendUrl}/auth`);
     const html = await res.text();
 
-    // Must NOT contain the build-time placeholder
-    expect(html).not.toContain('placeholder.supabase.co');
+    const configMatch = html.match(/__KORTIX_RUNTIME_CONFIG=({[^;]+})/);
+    expect(configMatch).toBeTruthy();
 
-    // Must contain the configured runtime Supabase URL
-    expect(html).toContain(supabaseUrl);
+    const config = JSON.parse(configMatch![1]);
+    expect(config.AUTH_PROVIDER).toBe('better_auth');
+    expect(config.AUTH_DEPLOYMENT_MODE).toBe('fresh_self_host');
   });
 
   test('runtime config has correct backend URL (not :8008)', async () => {
@@ -25,18 +25,19 @@ test.describe('03 — Frontend runtime configuration', () => {
 
     const config = JSON.parse(configMatch![1]);
     expect(config.BACKEND_URL).toBe(apiUrl);
-    expect(config.SUPABASE_URL).toBe(supabaseUrl);
   });
 
-  test('runtime config has a real anon key (not placeholder)', async () => {
+  test('fresh Better Auth runtime does not require Supabase public auth env', async () => {
     const res = await fetch(`${frontendUrl}/auth`);
     const html = await res.text();
 
     expect(html).not.toContain('local-build-placeholder-anon-key');
+    expect(html).not.toContain('placeholder.supabase.co');
 
     const configMatch = html.match(/__KORTIX_RUNTIME_CONFIG=({[^;]+})/);
     const config = JSON.parse(configMatch![1]);
-    expect(config.SUPABASE_ANON_KEY).toMatch(/^eyJ/); // JWT format
+    expect(config.SUPABASE_URL ?? '').toBe('');
+    expect(config.SUPABASE_ANON_KEY ?? '').toBe('');
   });
 
   test('no dev Supabase URLs leaked (127.0.0.1:54321)', async () => {

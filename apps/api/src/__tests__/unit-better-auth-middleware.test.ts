@@ -34,15 +34,33 @@ mock.module('../shared/crypto', () => ({
 }));
 
 mock.module('../repositories/service-accounts', () => ({
-  validateServiceAccountToken: async () => ({ isValid: false, error: 'invalid' }),
+  validateServiceAccountToken: async (token: string) => {
+    if (token === 'kortix_sa_live') {
+      return { isValid: true, serviceAccountId: 'sa-1', accountId: 'acct-1' };
+    }
+    return { isValid: false, error: 'invalid service account' };
+  },
 }));
 
 mock.module('../repositories/api-keys', () => ({
-  validateSecretKey: async () => ({ isValid: false, error: 'invalid' }),
+  validateSecretKey: async (token: string) => {
+    if (token === 'kortix_api_live') {
+      return { isValid: true, accountId: 'acct-1', type: 'api', keyId: 'key-1' };
+    }
+    if (token === 'kortix_sandbox_live') {
+      return { isValid: true, accountId: 'acct-1', type: 'sandbox', keyId: 'key-sandbox', sandboxId: 'sandbox-1' };
+    }
+    return { isValid: false, error: 'invalid api key' };
+  },
 }));
 
 mock.module('../repositories/account-tokens', () => ({
-  validateAccountToken: async () => ({ isValid: false, error: 'invalid' }),
+  validateAccountToken: async (token: string) => {
+    if (token === 'kortix_pat_live') {
+      return { isValid: true, userId: 'pat-user-1', accountId: 'acct-1', tokenId: 'pat-1' };
+    }
+    return { isValid: false, error: 'invalid PAT' };
+  },
 }));
 
 mock.module('../shared/jwt-verify', () => ({
@@ -94,6 +112,19 @@ function appWith(middleware: typeof combinedAuth) {
       authType: c.get('authType' as never),
       sessionId: c.get('sessionId' as never),
       sessionIat: c.get('sessionIat' as never),
+      accountId: c.get('accountId' as never),
+      iamTokenId: c.get('iamTokenId' as never),
+      apiKeyType: c.get('apiKeyType' as never),
+      sandboxId: c.get('sandboxId' as never),
+    }),
+  );
+  app.get('/v1/projects/:projectId/git/clone-credential', (c) =>
+    c.json({
+      userId: c.get('userId' as never),
+      accountId: c.get('accountId' as never),
+      authType: c.get('authType' as never),
+      apiKeyType: c.get('apiKeyType' as never),
+      sandboxId: c.get('sandboxId' as never),
     }),
   );
   app.get('/v1/p/:sandboxId/:port/*', (c) =>
@@ -161,6 +192,67 @@ describe('Better Auth middleware handoff', () => {
 
     expect(res.status).toBe(200);
     expect((await res.json()).authType).toBe('better_auth');
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('combinedAuth keeps PATs as PAT principals in fresh self-host mode', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Authorization: 'Bearer kortix_pat_live' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'pat-user-1',
+      accountId: 'acct-1',
+      authType: 'pat',
+      iamTokenId: 'pat-1',
+    });
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('combinedAuth keeps service-account bearers separate from human sessions', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Authorization: 'Bearer kortix_sa_live' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'sa-1',
+      accountId: 'acct-1',
+      authType: 'service_account',
+      iamTokenId: 'sa-1',
+    });
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('combinedAuth keeps Kortix API keys in the apiKey taxonomy', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Authorization: 'Bearer kortix_api_live' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'acct-1',
+      accountId: 'acct-1',
+      authType: 'apiKey',
+      apiKeyType: 'api',
+    });
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
+  test('supabaseAuth accepts sandbox tokens only on sandbox-token fallback routes', async () => {
+    const res = await appWith(supabaseAuth).request('/v1/projects/project-1/git/clone-credential', {
+      headers: { Authorization: 'Bearer kortix_sandbox_live' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'acct-1',
+      accountId: 'acct-1',
+      authType: 'apiKey',
+      apiKeyType: 'sandbox',
+      sandboxId: 'sandbox-1',
+    });
     expect(supabaseVerifyCalls).toBe(0);
   });
 

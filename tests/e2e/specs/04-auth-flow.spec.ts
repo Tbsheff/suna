@@ -3,8 +3,9 @@ import { installBrowserSession, signIn } from '../helpers/session-auth';
 
 const ownerEmail = process.env.E2E_OWNER_EMAIL || 'test-e2e@kortix.ai';
 const ownerPassword = process.env.E2E_OWNER_PASSWORD || 'e2e-testpass-123';
+const apiUrl = process.env.E2E_API_URL || 'http://localhost:13738/v1';
 const authOptions = {
-  supabaseUrl: process.env.E2E_SUPABASE_URL || 'http://localhost:13740',
+  apiUrl,
   password: ownerPassword,
   envFiles: [`${process.env.HOME}/.kortix/.env`, 'apps/web/.env', 'apps/api/.env'],
 };
@@ -12,10 +13,10 @@ const authOptions = {
 test.describe('04 — Authentication flow', () => {
   test.setTimeout(120_000);
 
-  test('owner can authenticate via Supabase API', async () => {
+  test('owner can authenticate via Better Auth API', async () => {
     const session = await signIn(ownerEmail, authOptions);
     expect(session.access_token).toBeTruthy();
-    expect(session.access_token).toMatch(/^eyJ/); // JWT
+    expect(session.provider).toBe('better_auth');
   });
 
   test('browser login flow reaches wizard', async ({ page }) => {

@@ -292,6 +292,57 @@ printf '%s' "$PROJECTS_JSON" | python3 -c 'import json,sys; json.load(sys.stdin)
 ok "GET /v1/projects works"
 
 if [ "$AUTH_ONLY" = "true" ]; then
+  section "Sandbox Providers Disabled"
+  AUTH_ONLY_PROJECT_ID=$(python3 - <<'PY'
+import uuid
+print(uuid.uuid4())
+PY
+)
+  psql_selfhost <<SQL >/dev/null
+insert into kortix.projects (
+  project_id,
+  account_id,
+  name,
+  repo_url,
+  default_branch,
+  manifest_path,
+  status,
+  metadata
+) values (
+  '$AUTH_ONLY_PROJECT_ID'::uuid,
+  '$ACCOUNT_ID'::uuid,
+  'auth-only sandbox disabled smoke',
+  '$PROJECT_REPO_URL',
+  'main',
+  'kortix.yaml',
+  'active',
+  '{"self_host_e2e":true,"auth_only":true}'::jsonb
+);
+
+insert into kortix.project_members (
+  account_id,
+  project_id,
+  user_id,
+  project_role,
+  granted_by
+) values (
+  '$ACCOUNT_ID'::uuid,
+  '$AUTH_ONLY_PROJECT_ID'::uuid,
+  '$USER_ID'::uuid,
+  'manager',
+  '$USER_ID'::uuid
+);
+SQL
+  SANDBOX_DISABLED_BODY=$(curl -s -w '\n%{http_code}' -X POST "$API_PUBLIC_URL/v1/projects/$AUTH_ONLY_PROJECT_ID/sessions" \
+    -b "$COOKIE_JAR" \
+    -H 'content-type: application/json' \
+    -d '{"base_ref":"main","name":"auth-only sandbox disabled"}')
+  SANDBOX_DISABLED_STATUS=$(printf '%s' "$SANDBOX_DISABLED_BODY" | tail -n 1)
+  SANDBOX_DISABLED_JSON=$(printf '%s' "$SANDBOX_DISABLED_BODY" | sed '$d')
+  [ "$SANDBOX_DISABLED_STATUS" = "503" ] || die "expected sandbox-disabled 503, got $SANDBOX_DISABLED_STATUS: $SANDBOX_DISABLED_JSON"
+  [ "$(printf '%s' "$SANDBOX_DISABLED_JSON" | json_get code)" = "SANDBOX_PROVIDERS_UNAVAILABLE" ] || die "expected SANDBOX_PROVIDERS_UNAVAILABLE: $SANDBOX_DISABLED_JSON"
+  ok "Sandbox-dependent session create returns SANDBOX_PROVIDERS_UNAVAILABLE/503"
+
   section "Result"
   ok "Auth-only self-host e2e passed"
   note "Instance $INSTANCE was stopped and removed by cleanup."

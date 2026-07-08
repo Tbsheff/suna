@@ -28,16 +28,16 @@ test.describe('01 — Docker containers are running', () => {
     expect(containerRunning(composeContainer('kortix-api', 'kortix-kortix-api'))).toBe(true);
   });
 
-  test('Supabase Auth container is up', () => {
-    expect(containerRunning(composeContainer('supabase-auth', 'kortix-supabase-auth'))).toBe(true);
+  test('Postgres container is up', () => {
+    expect(containerRunning(composeContainer('postgres', 'kortix-postgres'))).toBe(true);
   });
 
-  test('Supabase Kong container is up', () => {
-    expect(containerRunning(composeContainer('supabase-kong', 'kortix-supabase-kong'))).toBe(true);
+  test('Supabase Auth container is not part of fresh self-host', () => {
+    expect(containerRunning(composeContainer('supabase-auth', 'kortix-supabase-auth'))).toBe(false);
   });
 
-  test('Supabase DB container is up', () => {
-    expect(containerRunning(composeContainer('supabase-db', 'kortix-supabase-db'))).toBe(true);
+  test('Supabase Kong container is not part of fresh self-host', () => {
+    expect(containerRunning(composeContainer('supabase-kong', 'kortix-supabase-kong'))).toBe(false);
   });
 
   test('Sandbox container is up', () => {

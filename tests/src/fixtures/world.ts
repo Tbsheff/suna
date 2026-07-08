@@ -58,10 +58,10 @@ export async function buildWorld(env: Env, flows: RegisteredFlow[]): Promise<Wor
     };
   }
 
-  if (!env.capabilities.supabaseAdmin || !env.supabaseAnonKey) {
+  if (env.authProvider === "supabase" && (!env.capabilities.supabaseAdmin || !env.supabaseAnonKey)) {
     throw new Error(
-      "Auth'd flows selected but no Supabase admin access. Set KE2E_SUPABASE_SERVICE_ROLE_KEY " +
-        "+ KE2E_SUPABASE_ANON_KEY (the suite synthesizes principals), or restrict to --domain system,access.",
+      "Auth'd flows selected for legacy Supabase but no Supabase admin access. Set KE2E_SUPABASE_SERVICE_ROLE_KEY " +
+        "+ KE2E_SUPABASE_ANON_KEY, or run the fresh Better Auth path with KE2E_AUTH_PROVIDER=better_auth.",
     );
   }
 

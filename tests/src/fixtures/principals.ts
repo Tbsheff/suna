@@ -2,9 +2,9 @@
  * Principal matrix provisioning against a live target.
  *
  * Global principals (provisioned once per run): OWNER, NONMEMBER, PAT_ACCT, ANON.
- * Each gets a synthesized Supabase user (service-role admin create+confirm) and a
- * real JWT (password grant). Personal account_id == user_id, created lazily by the
- * API on first token/project call (verified empirically).
+ * Each gets a synthesized auth user and an API-compatible bearer. Fresh
+ * self-host uses Better Auth sign-up/sign-in plus a cookie-backed PAT fallback;
+ * legacy Supabase runs can still opt into the old admin/password-grant path.
  *
  * Team-scoped principals (ADMIN, MEMBER, the M_ project roles, BILLING, AUDITOR,
  * RO_ADMIN, DENY_USER) are per-team-account, so they're provisioned by the
@@ -31,7 +31,7 @@ export interface SynthUser {
   principal: Principal;
 }
 
-/** Create+confirm a Supabase user and exchange for a JWT. */
+/** Create a user and exchange for an API-compatible bearer. */
 export async function synthUser(env: Env, label: string, runId: string): Promise<SynthUser> {
   const email = `e2e-${runId}-${label.toLowerCase()}-${Math.random().toString(36).slice(2, 7)}@${env.testEmailDomain}`;
   const user = await adminCreateUser(env, email, PASSWORD);

@@ -3,9 +3,8 @@ import { json } from '../helpers/http';
 import { installBrowserSession, signIn } from '../helpers/session-auth';
 
 const apiBase = process.env.E2E_API_URL || 'http://localhost:13738/v1';
-const supabaseUrl = process.env.E2E_SUPABASE_URL || 'http://localhost:13740';
 const password = process.env.E2E_ADMIN_PASSWORD || 'E2eAccountAccess123!';
-const authOptions = { supabaseUrl, password, envFiles: ['apps/api/.env'] };
+const authOptions = { apiUrl: apiBase, password, envFiles: ['apps/api/.env'] };
 
 async function assertAdminRouteClean(page: Page, path: string, expectedTexts: string[]) {
   const badResponses: string[] = [];
@@ -54,7 +53,7 @@ test.describe('09 - Admin operations console', () => {
     test.skip(!configuredAdminEmail, 'E2E_ADMIN_EMAIL is required for admin ops UI E2E');
     const session = await signIn(configuredAdminEmail!, authOptions);
     // Let the assertions below own the admin navigations; otherwise the
-    // immediate duplicate /admin load can abort Supabase's user fetch.
+    // immediate duplicate /admin load can abort the initial user fetch.
     await installBrowserSession(page, session, '/favicon.png', password);
 
     await assertAdminRouteClean(page, '/admin', [

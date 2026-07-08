@@ -34,6 +34,7 @@ let createUserCalls: Array<{
 }>;
 let generatedIndex: number;
 let transactionCount: number;
+let transactionTail: Promise<unknown>;
 
 type QueryRow = Record<string, unknown>;
 type InsertValues = Record<string, unknown>;
@@ -52,6 +53,7 @@ function resetState() {
   createUserCalls = [];
   generatedIndex = 0;
   transactionCount = 0;
+  transactionTail = Promise.resolve();
 }
 
 function collectConditionValues(condition: unknown): Record<string, unknown> {
@@ -196,11 +198,12 @@ function createMockDb() {
     execute: async () => {
       throw new Error('legacy auth.users query should not run in Better Auth mode');
     },
-    transaction: async <T>(
-      fn: (tx: { execute: (query: unknown) => Promise<void> }) => Promise<T>,
-    ) => {
+    transaction: async <T>(fn: (tx: { execute: (query: unknown) => Promise<void> }) => Promise<T>) => {
       transactionCount += 1;
-      return fn({ execute: async () => undefined });
+      const run = async () => fn({ execute: async () => undefined });
+      const result = transactionTail.then(run, run);
+      transactionTail = result.catch(() => undefined);
+      return result;
     },
   };
 }
@@ -367,6 +370,21 @@ describe('Better Auth owner bootstrap', () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ success: false, error: 'Owner already exists' });
     expect(createUserCalls).toHaveLength(0);
+  });
+
+  test('serializes concurrent bootstrap attempts so only one owner is created', async () => {
+    const [first, second] = await Promise.all([
+      bootstrapOwner('race@example.test'),
+      bootstrapOwner('race@example.test'),
+    ]);
+
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    expect(createUserCalls).toHaveLength(1);
+    expect(accountRows).toHaveLength(1);
+    expect(memberRows).toHaveLength(1);
+    expect(transactionCount).toBe(2);
+    const rejected = first.status === 409 ? first : second;
+    expect(await rejected.json()).toEqual({ success: false, error: 'Owner already exists' });
   });
 
   test('rejects mismatched Better Auth user and Kortix orphan owner partial state', async () => {

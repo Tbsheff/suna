@@ -1,17 +1,19 @@
 /**
- * GC sweep. Every principal is a synthesized Supabase user under the test email
+ * GC sweep. Every principal is a synthesized auth user under the test email
  * domain, so reclaiming those users (+ their cascade) is the primary leak guard.
  * Runs by email-domain prefix + age so it never touches an in-flight run.
  *
- * Uses the Supabase admin API (service-role). A DB/Daytona fallback for orphaned
- * sandboxes can be layered on later via KE2E_DATABASE_URL.
+ * Fresh Better Auth lists users from better_auth.user via KE2E_DATABASE_URL.
+ * Legacy Supabase mode can still use the Supabase admin API/service-role path.
  */
 import { Client } from "../core/client";
 import { loadEnv, type Env } from "../core/env";
 import { log } from "../core/log";
 import { adminDeleteUser, passwordGrant } from "./supabase";
+import { createRequire } from "node:module";
 
 const SYNTH_PASSWORD = "Ke2e-passw0rd-Aa1!";
+const require = createRequire(import.meta.url);
 
 export interface GcOptions {
   olderThan: string; // e.g. "2h", "30m", "1d"
@@ -25,20 +27,20 @@ function parseDuration(s: string): number {
   return n * { s: 1e3, m: 60e3, h: 3600e3, d: 86400e3 }[m[2] as "s" | "m" | "h" | "d"];
 }
 
-interface SupaUser {
+interface AuthUser {
   id: string;
   email?: string;
   created_at?: string;
 }
 
-async function listTestUsersViaApi(env: Env): Promise<SupaUser[]> {
-  const out: SupaUser[] = [];
+async function listLegacySupabaseUsersViaApi(env: Env): Promise<AuthUser[]> {
+  const out: AuthUser[] = [];
   for (let page = 1; page <= 100; page++) {
     const res = await fetch(`${env.supabaseUrl}/auth/v1/admin/users?page=${page}&per_page=200`, {
       headers: { apikey: env.supabaseAnonKey!, authorization: `Bearer ${env.supabaseServiceRoleKey!}` },
     });
     if (!res.ok) throw new Error(`admin list users failed: ${res.status} ${await res.text()}`);
-    const body = (await res.json()) as { users?: SupaUser[] };
+    const body = (await res.json()) as { users?: AuthUser[] };
     const users = body.users ?? [];
     if (users.length === 0) break;
     out.push(...users);
@@ -47,15 +49,24 @@ async function listTestUsersViaApi(env: Env): Promise<SupaUser[]> {
   return out;
 }
 
-async function listTestUsersViaDb(env: Env): Promise<SupaUser[]> {
+async function withDb<T>(env: Env, fn: (client: any) => Promise<T>): Promise<T> {
   const conn = env.databaseUrl!;
   const local = conn.includes("localhost") || conn.includes("127.0.0.1");
-  const { Client } = await import("pg");
+  const { Client } = require("pg") as any;
   const client = new Client({ connectionString: conn, ssl: local ? false : true });
   await client.connect();
   try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+async function listTestUsersViaDb(env: Env): Promise<AuthUser[]> {
+  const table = env.authProvider === "better_auth" ? 'better_auth."user"' : "auth.users";
+  return withDb(env, async (client) => {
     const r = await client.query(
-      "SELECT id::text AS id, email, created_at FROM auth.users WHERE email LIKE $1",
+      `SELECT id::text AS id, email, created_at FROM ${table} WHERE email LIKE $1`,
       [`%@${env.testEmailDomain}`],
     );
     return r.rows.map((row: { id: string; email: string | null; created_at: Date | string | null }) => ({
@@ -63,26 +74,29 @@ async function listTestUsersViaDb(env: Env): Promise<SupaUser[]> {
       email: row.email ?? undefined,
       created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ?? undefined),
     }));
-  } finally {
-    await client.end();
-  }
+  });
 }
 
-async function listTestUsers(env: Env): Promise<SupaUser[]> {
-  let users: SupaUser[];
-  try {
-    users = await listTestUsersViaApi(env);
-  } catch (err) {
-    if (!env.databaseUrl) throw err;
-    log.warn(`admin list failed (${String((err as Error).message).slice(0, 90)}) — falling back to read-only DB query`);
+async function listTestUsers(env: Env): Promise<AuthUser[]> {
+  let users: AuthUser[];
+  if (env.authProvider === "better_auth") {
+    if (!env.databaseUrl) throw new Error("Better Auth gc requires KE2E_DATABASE_URL so it can read better_auth.user");
     users = await listTestUsersViaDb(env);
+  } else {
+    try {
+      users = await listLegacySupabaseUsersViaApi(env);
+    } catch (err) {
+      if (!env.databaseUrl) throw err;
+      log.warn(`admin list failed (${String((err as Error).message).slice(0, 90)}) — falling back to read-only DB query`);
+      users = await listTestUsersViaDb(env);
+    }
   }
   return users.filter((u) => (u.email ?? "").endsWith(`@${env.testEmailDomain}`));
 }
 
 export async function runGc(opts: GcOptions): Promise<void> {
   const env = loadEnv();
-  if (!env.capabilities.supabaseAdmin || !env.supabaseAnonKey) {
+  if (env.authProvider === "supabase" && (!env.capabilities.supabaseAdmin || !env.supabaseAnonKey)) {
     throw new Error("gc requires KE2E_SUPABASE_SERVICE_ROLE_KEY + KE2E_SUPABASE_ANON_KEY");
   }
   const cutoff = Date.now() - parseDuration(opts.olderThan);
@@ -116,7 +130,7 @@ export async function runGc(opts: GcOptions): Promise<void> {
   }
 }
 
-async function reclaimUser(env: Env, u: SupaUser): Promise<void> {
+async function reclaimUser(env: Env, u: AuthUser): Promise<void> {
   if (u.email) {
     const jwt = await passwordGrant(env, u.email, SYNTH_PASSWORD);
     const client = new Client(env.apiUrl).as({ label: "gc", auth: { mode: "bearer", token: jwt } });
@@ -125,6 +139,11 @@ async function reclaimUser(env: Env, u: SupaUser): Promise<void> {
     }
   }
   await adminDeleteUser(env, u.id);
+  if (env.authProvider === "better_auth" && env.databaseUrl) {
+    await withDb(env, async (client) => {
+      await client.query('DELETE FROM better_auth."user" WHERE id = $1', [u.id]);
+    });
+  }
 }
 
 async function ownedAccountIds(client: Client, userId: string): Promise<string[]> {
