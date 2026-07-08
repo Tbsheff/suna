@@ -65,6 +65,13 @@ export async function buildWorld(env: Env, flows: RegisteredFlow[]): Promise<Wor
     );
   }
 
+  if (env.authProvider === "better_auth" && !env.databaseUrl) {
+    throw new Error(
+      "Auth'd flows selected for fresh Better Auth but no cleanup database access. Set KE2E_DATABASE_URL " +
+        "or E2E_DATABASE_URL so synthetic Better Auth users can be removed after the run.",
+    );
+  }
+
   const runId = (globalThis as any).__KE2E_RUN_ID__ ?? "run";
   const provisioned: Provisioned = await provisionMatrix(env, runId);
   const owner = provisioned.principals.OWNER;
