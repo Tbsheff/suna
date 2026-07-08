@@ -114,9 +114,9 @@ place.
 Useful smoke gates:
 
 ```sh
-bash apps/cli/scripts/self-host-e2e/run.sh --auth-only
-bash apps/cli/scripts/self-host-e2e/schema-check.sh
-bash apps/cli/scripts/self-host-e2e/run.sh
+bash scripts/self-host-e2e/run.sh --auth-only
+bash scripts/self-host-e2e/schema-check.sh
+bash scripts/self-host-e2e/run.sh
 ```
 
 The auth-only run covers install status, owner bootstrap, Better Auth cookie
