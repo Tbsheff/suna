@@ -11,7 +11,7 @@ Update the self-host CLI generator so fresh installs use normal Postgres and Bet
 ## Approach
 - Replace `supabase-db` image/topology with a normal Postgres service or a clearly named `postgres` service.
 - Remove GoTrue, PostgREST, Kong, Supabase anon/service JWT generation, and Supabase role bootstrap from new self-host compose.
-- Generate the config names introduced by task 1: `KORTIX_AUTH_PROVIDER=better_auth`, `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`, cookie settings, `BETTER_AUTH_EXPOSED_HEADERS`, bearer/JWT toggles, `BETTER_AUTH_BROWSER_API_AUTH_MODE`, and `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE`.
+- Generate the config names introduced by task 1: `KORTIX_AUTH_PROVIDER=better_auth`, `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`, cookie settings, `BETTER_AUTH_EXPOSED_HEADERS`, bearer/JWT toggles, `BETTER_AUTH_BROWSER_API_AUTH_MODE`, `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE`, and the existing `API_KEY_SECRET` required to sign task 3's opaque preview credentials.
 - Add or preserve an auth-only self-host smoke path that stops before sandbox provisioning and does not require Daytona credentials.
 - Generate auth-only mode config that disables sandbox providers or makes sandbox validation non-fatal so the API can start for auth smoke checks.
 - Ensure generated frontend env exposes Better Auth/API config and does not require Supabase public URL or anon key for the shipped web bundle.
@@ -36,6 +36,7 @@ Removing Supabase services before Better Auth setup/bootstrap/web auth works wil
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names and the cookie-first browser auth contract, not only a conceptual env boundary. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 used `better_auth_fresh_self_host` bootstrap shims and `ALLOWED_SANDBOX_PROVIDERS=none`/provider-unavailable behavior, not a future CLI-owned migration rewrite. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 signs opaque preview credentials with the existing `API_KEY_SECRET`, so generated fresh self-host env must include it. -->
 
 ## Acceptance
 - [ ] Generated compose has Postgres, API, web, migrator, and existing non-auth services but no GoTrue/PostgREST/Kong in the fresh path.

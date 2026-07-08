@@ -10,9 +10,11 @@ Update documentation, env templates, and user/operator messaging so the new self
 
 ## Approach
 - Document the fresh self-host architecture as Postgres + Better Auth, not Supabase-local.
-- List the task 1 env contract names exactly: `KORTIX_AUTH_PROVIDER`, `KORTIX_AUTH_DEPLOYMENT_MODE`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_COOKIE_*`, `BETTER_AUTH_EXPOSED_HEADERS`, bearer/JWT toggles, `BETTER_AUTH_BROWSER_API_AUTH_MODE`, and `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE`.
+- List the task 1 env contract names exactly: `KORTIX_AUTH_PROVIDER`, `KORTIX_AUTH_DEPLOYMENT_MODE`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_COOKIE_*`, `BETTER_AUTH_EXPOSED_HEADERS`, bearer/JWT toggles, `BETTER_AUTH_BROWSER_API_AUTH_MODE`, `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE`, and the existing `API_KEY_SECRET` used by task 3's signed opaque preview credentials.
 - Document cutover semantics: backup first, existing sessions invalidated, password/hash/OAuth/MFA/SSO migration limitations, and rollback expectations.
 - Update security docs to explain cookie/session/bearer/JWT/API-key boundaries.
+- Document that fresh self-host human sessions are verified through Better Auth only in `KORTIX_AUTH_PROVIDER=better_auth` plus `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`; legacy Supabase-backed modes keep the Supabase verifier until their separate cutover.
+- Document that Better Auth preview access uses signed opaque `kortix_preview_` credentials, not raw Supabase bearer tokens, and that Better Auth MFA/AAL is unavailable until a later MFA implementation so MFA-gated actions safe-deny.
 - Update auth UI/operator messaging for disabled/deferred OAuth, MFA, SSO, mobile, and storage replacement scope.
 - Document that task 2 leaves intentional fresh self-host compatibility shims for `auth.users`, `auth.uid()`, `auth.role()`, `basejump.account_user`, and Supabase roles, skips Supabase-only `pg_net`, and best-effort skips absent Supabase Storage seed statements.
 - Document the Better Auth table namespace as `better_auth`, and how backups/migrations should treat the repo-owned `betterAuthAdapterSchema` tables.
@@ -43,6 +45,7 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names plus `BROWSER_API_AUTH_CONTRACT` and `PREVIEW_AUTH_CREDENTIAL_CONTRACT`, not only high-level documentation topics. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 shipped the concrete `better_auth` schema, no-GoTrue migration bootstrap shims, CORS trusted-origin handling, and provider-unavailable auth-only behavior; docs should describe those actual names and behaviors. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 used fresh-self-host-only Better Auth session verification, predictable legacy Supabase JWT rejection, signed `kortix_preview_` credentials, and MFA/AAL safe-deny behavior. -->
 
 ## Acceptance
 - [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.

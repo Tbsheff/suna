@@ -15,6 +15,7 @@ Migrate the Next web auth surface from Supabase clients/actions/providers to Bet
 - Preserve token caching/deduplication/retry behavior only where token material still exists; cookie-only Better Auth requests should not inherit the legacy "no bearer means synthesize 401 before request" behavior.
 - Clear stale Supabase cookies/cache on migration or logout.
 - Make OAuth, MFA, and SSO UI states explicit when those providers/plugins are out of v1 scope.
+- Treat Better Auth MFA/AAL as unavailable for now: API middleware safe-denies MFA-gated actions by leaving `mfaAal` unset, so web settings/auth UI should not imply MFA is active until the later Better Auth MFA slice exists.
 
 ## Investigation targets
 **Required**
@@ -36,6 +37,7 @@ Relevant UX work is mostly auth forms/settings states. Preserve existing form de
 Better Auth's Next integration can own route handlers or the API can own Hono routes. This spec prefers API-owned auth routes for self-host consistency, but web code must still handle cookies/trusted origins correctly.
 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 chose the cookie-first `BROWSER_API_AUTH_CONTRACT`, not an undecided cookie-vs-bearer browser contract. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 used fresh-self-host-only Better Auth session verification and leaves MFA/AAL unavailable, so web UI must message/disable MFA rather than expecting AAL context. -->
 
 ## Acceptance
 - [ ] Sign up, sign in, sign out, and refresh-session flows work without importing Supabase clients in Better Auth self-host mode.
