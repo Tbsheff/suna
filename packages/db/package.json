@@ -22,7 +22,8 @@
     "migrate:down": "bun scripts/migrate.ts down",
     "migrate:fake": "bun scripts/migrate.ts fake",
     "migrate:generate": "bun scripts/generate.ts",
-    "migrate:lint": "bun scripts/lint-migrations.ts"
+    "migrate:lint": "bun scripts/lint-migrations.ts",
+    "smoke:better-auth": "bun scripts/better-auth-smoke.ts"
   },
   "dependencies": {
     "drizzle-kit": "^0.31.10",

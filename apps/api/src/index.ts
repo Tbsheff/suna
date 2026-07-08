@@ -170,6 +170,10 @@ const localOrigins = [
 const extraOrigins = process.env.CORS_ALLOWED_ORIGINS
   ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
   : [];
+const betterAuthExposeHeaders = config.BETTER_AUTH_EXPOSED_HEADERS
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const corsOrigins = [
   ...new Set([
     ...cloudOrigins,
@@ -197,6 +201,7 @@ app.use(
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization', 'X-Kortix-Token', 'X-Api-Key', 'Accept', 'X-Kortix-Signature', 'X-Hub-Signature-256', 'traceparent', 'tracestate', 'X-Request-Id'],
+    exposeHeaders: betterAuthExposeHeaders.length > 0 ? betterAuthExposeHeaders : undefined,
     credentials: true,
   })
 );

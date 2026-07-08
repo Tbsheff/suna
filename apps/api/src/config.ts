@@ -444,6 +444,8 @@ const KNOWN_PROVIDERS: readonly SandboxProviderName[] = ['daytona', 'platinum'] 
 /** Parse comma-separated provider list (e.g. "daytona,platinum"). */
 function parseAllowedProviders(raw: string): SandboxProviderName[] {
   if (!raw) return ['daytona'];
+  const normalized = raw.trim().toLowerCase();
+  if (['none', 'disabled', 'off', 'false'].includes(normalized)) return [];
   const names = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   const valid: SandboxProviderName[] = [];
   for (const n of names) {
@@ -476,6 +478,8 @@ function validateEnv(): z.infer<typeof envSchema> {
   // ── Conditional: auth provider mode selects Supabase vs Better Auth ─────
   const authProvider = ((raw as any).KORTIX_AUTH_PROVIDER || 'supabase') as AuthProviderName;
   const authDeploymentMode = ((raw as any).KORTIX_AUTH_DEPLOYMENT_MODE || 'dev') as AuthDeploymentMode;
+  const isFreshBetterAuthSelfHost =
+    authProvider === 'better_auth' && authDeploymentMode === 'fresh_self_host';
   if (authDeploymentMode === 'fresh_self_host' && authProvider !== 'better_auth') {
     issues.push({
       var: 'KORTIX_AUTH_PROVIDER',
@@ -509,6 +513,15 @@ function validateEnv(): z.infer<typeof envSchema> {
     if ((raw as any).BETTER_AUTH_USER_ID_FORMAT !== 'uuid') {
       issues.push({ var: 'BETTER_AUTH_USER_ID_FORMAT', message: 'Must remain "uuid" unless a schema-wide ID migration is approved', level: 'error' });
     }
+    const sameSite = ((raw as any).BETTER_AUTH_COOKIE_SAME_SITE || '').toString().toLowerCase();
+    const secure = (raw as any).BETTER_AUTH_COOKIE_SECURE === true || (raw as any).BETTER_AUTH_COOKIE_SECURE === 'true';
+    if (sameSite === 'none' && !secure) {
+      issues.push({
+        var: 'BETTER_AUTH_COOKIE_SECURE',
+        message: 'Must be true when BETTER_AUTH_COOKIE_SAME_SITE=none',
+        level: 'error',
+      });
+    }
     if (authDeploymentMode !== 'fresh_self_host') {
       issues.push({
         var: 'KORTIX_AUTH_DEPLOYMENT_MODE',
@@ -520,14 +533,18 @@ function validateEnv(): z.infer<typeof envSchema> {
 
   // ── Conditional: Daytona provider enabled → need Daytona keys ──────────
   const providers = parseAllowedProviders((raw as any).ALLOWED_SANDBOX_PROVIDERS || '');
+  const sandboxProviderIssueLevel = isFreshBetterAuthSelfHost ? 'warn' : 'error';
+  const sandboxProviderSuffix = isFreshBetterAuthSelfHost
+    ? ' (sandbox APIs will be unavailable in auth-only fresh self-host mode)'
+    : '';
   if (providers.includes('daytona')) {
-    if (!raw.DAYTONA_API_KEY)    issues.push({ var: 'DAYTONA_API_KEY',    message: 'Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"', level: 'error' });
-    if (!raw.DAYTONA_SERVER_URL) issues.push({ var: 'DAYTONA_SERVER_URL', message: 'Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"', level: 'error' });
-    if (!raw.DAYTONA_TARGET)     issues.push({ var: 'DAYTONA_TARGET',     message: 'Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"', level: 'error' });
+    if (!raw.DAYTONA_API_KEY)    issues.push({ var: 'DAYTONA_API_KEY',    message: `Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"${sandboxProviderSuffix}`, level: sandboxProviderIssueLevel });
+    if (!raw.DAYTONA_SERVER_URL) issues.push({ var: 'DAYTONA_SERVER_URL', message: `Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"${sandboxProviderSuffix}`, level: sandboxProviderIssueLevel });
+    if (!raw.DAYTONA_TARGET)     issues.push({ var: 'DAYTONA_TARGET',     message: `Required when ALLOWED_SANDBOX_PROVIDERS includes "daytona"${sandboxProviderSuffix}`, level: sandboxProviderIssueLevel });
   }
   if (providers.includes('platinum')) {
-    if (!raw.PLATINUM_API_KEY) issues.push({ var: 'PLATINUM_API_KEY', message: 'Required when ALLOWED_SANDBOX_PROVIDERS includes "platinum"', level: 'error' });
-    if (!raw.PLATINUM_API_URL) issues.push({ var: 'PLATINUM_API_URL', message: 'Required when ALLOWED_SANDBOX_PROVIDERS includes "platinum"', level: 'error' });
+    if (!raw.PLATINUM_API_KEY) issues.push({ var: 'PLATINUM_API_KEY', message: `Required when ALLOWED_SANDBOX_PROVIDERS includes "platinum"${sandboxProviderSuffix}`, level: sandboxProviderIssueLevel });
+    if (!raw.PLATINUM_API_URL) issues.push({ var: 'PLATINUM_API_URL', message: `Required when ALLOWED_SANDBOX_PROVIDERS includes "platinum"${sandboxProviderSuffix}`, level: sandboxProviderIssueLevel });
   }
 
   // ── Conditional: Billing enabled → need Stripe keys ────────────────────

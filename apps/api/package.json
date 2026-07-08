@@ -22,13 +22,14 @@
     "test:all": "bash scripts/test.sh && bash scripts/test.sh integration"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.6.23",
     "@daytonaio/sdk": "^0.184.0",
     "@hono/zod-openapi": "^0.19.10",
     "@kortix/api-contract": "workspace:*",
     "@kortix/db": "workspace:*",
+    "@kortix/llm-catalog": "workspace:*",
     "@kortix/llm-gateway": "workspace:*",
     "@kortix/manifest-schema": "workspace:*",
-    "@kortix/llm-catalog": "workspace:*",
     "@kortix/registry": "workspace:*",
     "@kortix/shared": "workspace:*",
     "@kortix/starter": "workspace:*",
@@ -37,6 +38,7 @@
     "@sentry/bun": "^10.47.0",
     "@supabase/supabase-js": "^2.95.3",
     "agent-tunnel": "workspace:@kortix/agent-tunnel@*",
+    "better-auth": "^1.6.23",
     "croner": "^9.0.0",
     "dockerode": "^4.0.4",
     "drizzle-kit": "^0.31.10",

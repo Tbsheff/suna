@@ -67,6 +67,20 @@ const fmtUrl = (u: string) => {
   }
 };
 
+type AuthBootstrapMode = 'supabase_compatible' | 'better_auth_fresh_self_host';
+
+function resolveAuthBootstrapMode(): AuthBootstrapMode {
+  const authProvider =
+    process.env.KORTIX_AUTH_PROVIDER ?? readEnvKey(DOTENV, 'KORTIX_AUTH_PROVIDER') ?? 'supabase';
+  const deploymentMode =
+    process.env.KORTIX_AUTH_DEPLOYMENT_MODE ??
+    readEnvKey(DOTENV, 'KORTIX_AUTH_DEPLOYMENT_MODE') ??
+    'dev';
+  return authProvider === 'better_auth' && deploymentMode === 'fresh_self_host'
+    ? 'better_auth_fresh_self_host'
+    : 'supabase_compatible';
+}
+
 /**
  * Self-heal the one-time transition to the baseline migration system on an
  * environment whose schema PREDATES it. The baseline migration recreates the
@@ -119,33 +133,40 @@ async function autoBaselineIfNeeded(base: Record<string, unknown>, databaseUrl: 
  * platform / historical migrations now archived), so this is gated on basejump
  * being ABSENT — it is a no-op on every provisioned DB and idempotent on re-run.
  *
- * Sequencing: the bootstrap installs a trigger ON auth.users (welcome email),
- * so it must run AFTER Supabase Auth (GoTrue) has created the auth schema. We
- * poll for auth.users rather than rely on compose ordering, which can't
- * express "GoTrue has finished its own migrations".
+ * Sequencing:
+ *   - Supabase-backed modes still poll for GoTrue's `auth.users`, because the
+ *     bootstrap installs a trigger there.
+ *   - fresh Better Auth self-host does not run GoTrue. It installs explicit
+ *     compatibility shims for the baseline's legacy auth/basejump/role
+ *     assumptions, then proceeds immediately.
  */
 async function selfHostBootstrapIfFresh(databaseUrl: string): Promise<void> {
   const client = new pg.Client({ connectionString: databaseUrl });
   await client.connect();
   try {
-    const deadline = Date.now() + 120_000;
-    for (;;) {
-      const { rows: [r] } = await client.query<{ ok: boolean }>(
-        "select to_regclass('auth.users') is not null as ok",
-      );
-      if (r?.ok) break;
-      if (Date.now() > deadline) {
-        throw new Error('timed out waiting for auth.users — is Supabase Auth (GoTrue) running?');
-      }
-      await new Promise((res) => setTimeout(res, 2000));
-    }
-
     const { rows: [bj] } = await client.query<{ ok: boolean }>(
       "select to_regclass('basejump.account_user') is not null as ok",
     );
     if (bj?.ok) {
       console.log('[migrate] basejump prerequisites already present — skipping bootstrap.');
       return;
+    }
+
+    const authMode = resolveAuthBootstrapMode();
+    if (authMode === 'better_auth_fresh_self_host') {
+      await installBetterAuthFreshSelfHostShims(client);
+    } else {
+      const deadline = Date.now() + 120_000;
+      for (;;) {
+        const { rows: [r] } = await client.query<{ ok: boolean }>(
+          "select to_regclass('auth.users') is not null as ok",
+        );
+        if (r?.ok) break;
+        if (Date.now() > deadline) {
+          throw new Error('timed out waiting for auth.users — is Supabase Auth (GoTrue) running?');
+        }
+        await new Promise((res) => setTimeout(res, 2000));
+      }
     }
 
     if (!existsSync(BOOTSTRAP_SQL)) {
@@ -184,6 +205,55 @@ async function selfHostBootstrapIfFresh(databaseUrl: string): Promise<void> {
   } finally {
     await client.end();
   }
+}
+
+async function installBetterAuthFreshSelfHostShims(client: pg.Client): Promise<void> {
+  console.log('[migrate] Better Auth fresh self-host — installing legacy bootstrap compatibility shims (no GoTrue wait).');
+  await client.query(`
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon')          THEN CREATE ROLE anon NOLOGIN;          END IF; END $$;
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$;
+    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role')  THEN CREATE ROLE service_role NOLOGIN;  END IF; END $$;
+
+    CREATE SCHEMA IF NOT EXISTS auth;
+    CREATE TABLE IF NOT EXISTS auth.users (
+      id uuid PRIMARY KEY,
+      email text,
+      raw_user_meta_data jsonb DEFAULT '{}'::jsonb
+    );
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'auth' AND p.proname = 'uid'
+      ) THEN
+        CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid';
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'auth' AND p.proname = 'role'
+      ) THEN
+        CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text';
+      END IF;
+    END $$;
+
+    CREATE SCHEMA IF NOT EXISTS basejump;
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'basejump' AND t.typname = 'account_role'
+      ) THEN
+        CREATE TYPE basejump.account_role AS ENUM ('owner','member');
+      END IF;
+    END $$;
+    CREATE TABLE IF NOT EXISTS basejump.account_user (
+      user_id uuid NOT NULL,
+      account_id uuid NOT NULL,
+      account_role basejump.account_role NOT NULL,
+      PRIMARY KEY (user_id, account_id)
+    );
+  `);
 }
 
 async function main() {

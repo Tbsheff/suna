@@ -184,6 +184,19 @@ export {
 } from './schema/kortix';
 export type { AgentGrant } from './schema/kortix';
 
+export {
+  betterAuthSchema,
+  betterAuthAdapterSchema,
+  betterAuthUser,
+  betterAuthSession,
+  betterAuthAccount,
+  betterAuthVerification,
+  betterAuthJwks,
+  betterAuthUserRelations,
+  betterAuthSessionRelations,
+  betterAuthAccountRelations,
+} from './schema/better-auth';
+
 export type {
   TunnelMachineInfo,
   TunnelFilesystemScope,
