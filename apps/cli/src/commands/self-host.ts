@@ -667,11 +667,12 @@ function gitProviderConfigured(env: SelfHostEnv): boolean {
 }
 
 function integrationReviewNeeded(env: SelfHostEnv): boolean {
+  if (env.KORTIX_SELF_HOST_INTEGRATIONS_REVIEWED === 'true') return false;
   // An explicit "none" sandbox provider is an auth-only smoke mode. Don't force
   // the wizard to turn it into Daytona until the user runs configure and enters a key.
-  if (!sandboxProvidersDisabled(env) && !sandboxProviderConfigured(env)) return true;
+  if (sandboxProvidersDisabled(env)) return false;
+  if (!sandboxProviderConfigured(env)) return true;
   if (!gitProviderConfigured(env)) return true;
-  if (env.KORTIX_SELF_HOST_INTEGRATIONS_REVIEWED === 'true') return false;
   return !(freestyleConfigured(env) && inferGithubMode(env) !== 'none' && pipedreamConfigured(env));
 }
 
