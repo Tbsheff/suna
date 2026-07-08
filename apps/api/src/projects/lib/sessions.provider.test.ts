@@ -21,6 +21,17 @@ describe('resolveSessionProvider (per-project provider override)', () => {
     ).toEqual({ badRequest: 'gcp' });
   });
 
+  test('explicit request in ALLOWED but disabled → badRequest (becomes 400 upstream)', () => {
+    expect(
+      resolveSessionProvider({
+        requested: 'daytona',
+        projectPin: null,
+        allowed: ALLOWED,
+        isEnabled: (p) => p === 'platinum',
+      }),
+    ).toEqual({ badRequest: 'daytona' });
+  });
+
   test('per-project pin is used when set + enabled + no explicit request', () => {
     expect(
       resolveSessionProvider({ requested: null, projectPin: 'platinum', allowed: ALLOWED, isEnabled: bothEnabled }),
@@ -56,6 +67,15 @@ describe('resolveSessionProvider (per-project provider override)', () => {
     expect(
       resolveSessionProvider({ requested: null, projectPin: null, allowed: ALLOWED, isEnabled: bothEnabled }),
     ).toEqual({ fallback: true });
+  });
+
+  test('no request + no enabled providers → unavailable (becomes 503 upstream)', () => {
+    expect(
+      resolveSessionProvider({ requested: null, projectPin: null, allowed: [], isEnabled: () => false }),
+    ).toEqual({ unavailable: true });
+    expect(
+      resolveSessionProvider({ requested: null, projectPin: 'daytona', allowed: ALLOWED, isEnabled: () => false }),
+    ).toEqual({ unavailable: true });
   });
 });
 

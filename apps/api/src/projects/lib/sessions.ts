@@ -19,7 +19,10 @@ import { Context } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { resolveProjectGitAuth } from './git';
 import { isReservedSandboxEnvName, RESERVED_SANDBOX_ENV_NAMES } from './sandbox-env-names';
-import { selectProvider } from '../../platform/services/provider-balancer';
+import {
+  SANDBOX_PROVIDERS_UNAVAILABLE_CODE,
+  selectProvider,
+} from '../../platform/services/provider-balancer';
 import { ProvisionTimeline } from '../../platform/services/provision-timeline';
 import { provisionSessionSandbox } from '../../platform/services/session-sandbox';
 import { sandboxFrontendBaseUrl } from '../../platform/sandbox-frontend-url';
@@ -459,6 +462,17 @@ export async function createProjectSession(input: {
   });
   if ('badRequest' in picked) {
     return { error: { status: 400, body: { error: `Unknown or disabled sandbox provider: ${picked.badRequest}` } } };
+  }
+  if ('unavailable' in picked) {
+    return {
+      error: {
+        status: 503,
+        body: {
+          error: 'Sandbox provisioning is unavailable because no sandbox providers are enabled',
+          code: SANDBOX_PROVIDERS_UNAVAILABLE_CODE,
+        },
+      },
+    };
   }
   const providerName: SandboxProviderName =
     'provider' in picked ? (picked.provider as SandboxProviderName) : await selectProvider();
