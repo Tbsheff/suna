@@ -53,9 +53,8 @@ Removing Supabase services before Better Auth setup/bootstrap/web auth works wil
 - [ ] Generated frontend/API env matches the cookie-first `BROWSER_API_AUTH_CONTRACT` from task 1 and task 4's actual public web env seam plus SDK `browserAuthMode` fallback.
 
 ## Done summary
-
-_Not started._
-
+Removed Supabase runtime generation from the fresh self-host CLI path and replaced it with Postgres + Better Auth env, compose, migration, and smoke-script behavior. Auth-only self-host now keeps sandbox providers disabled until configured, verifies Better Auth bootstrap/install-status paths, and refuses in-place rewrites of legacy Supabase instances.
 ## Evidence
-
-_Not started._
+- Commits: 927ce6e3aefd15ba1edbd555c2a130d6b68c8b81, d08f75a, 964cb94, 07db4e3
+- Tests: source ~/.nvm/nvm.sh && nvm exec 22.23.1 pnpm --filter @kortix/cli typecheck, source ~/.nvm/nvm.sh && nvm exec 22.23.1 pnpm --filter @kortix/cli test, source ~/.nvm/nvm.sh && nvm exec 22.23.1 pnpm --filter @kortix/db test, source ~/.nvm/nvm.sh && nvm exec 22.23.1 pnpm --filter Kortix-Computer-Frontend lint (passes with pre-existing warnings), bash -n apps/cli/scripts/self-host-e2e/run.sh && bash -n apps/cli/scripts/self-host-e2e/schema-check.sh, generated fresh self-host config with temporary HOME and ran docker compose config; scanned generated .env and compose for legacy Supabase runtime strings, Codex impl-review verdict: SHIP, Environment boundary: pnpm --filter kortix-api test requires DOTENV_PRIVATE_KEY/dotenvx private env; auth-only docker smoke was blocked earlier by local Next image build heap OOM before containers started
+- PRs:
