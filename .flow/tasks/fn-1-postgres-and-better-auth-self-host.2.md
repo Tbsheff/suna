@@ -52,9 +52,8 @@ Better Auth's direct migrate flow differs by adapter. For Drizzle, plan for gene
 - [ ] Better Auth DB access reuses repo operational DB conventions or documents equivalent pool/timeout/connection-budget controls.
 
 ## Done summary
-
-_Not started._
-
+Added the Better Auth fresh self-host runtime, repo-owned better_auth schema/migration path, and fresh bootstrap shims so normal Postgres no longer waits on GoTrue. Hardened provider/deployment config, CORS origins, auth-only sandbox-provider handling, Better Auth secret validation, and optional Supabase bootstrap filtering while preserving legacy Supabase validation paths.
 ## Evidence
-
-_Not started._
+- Commits: 42712681cdda64326a6d8107306b8fc3d79e7e47, bb66bdd6ca5876430e0351c4e7951f0ed6d1b001, a74e3d2d6dcacceea1fbee024a3eacf0d710a2d0, 04a1c7716240de57f356cca9aaf7a58121f71b4f, 89265fc8b68c1769a66ad72b2355d2f10f0503e2, 33e93047dd34751402d8f3a32b6df2e9c4a92389, f625d47e47461e437b292f5261ea79e500bd9a1a, b0eb7cbf6761a01cad35b10fabd9a9348db16974
+- Tests: source $HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && pnpm --filter @kortix/db test, source $HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && cd apps/api && bun test src/__tests__/unit-auth-config-boundary.test.ts src/projects/lib/sessions.provider.test.ts src/__tests__/unit-cors-origins.test.ts src/__tests__/unit-auth-principal-contract.test.ts, source $HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && pnpm --filter kortix-api typecheck, source $HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && pnpm --filter Kortix-Computer-Frontend lint, source $HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && pnpm --filter @kortix/cli test
+- PRs:
