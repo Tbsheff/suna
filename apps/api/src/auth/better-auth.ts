@@ -16,6 +16,15 @@ export function parseBetterAuthList(value: string): string[] {
 type BetterAuthRuntime = {
   handler: (request: Request) => Response | Promise<Response>;
   api: {
+    createUser: (args: {
+      body: {
+        email: string;
+        password: string;
+        name: string;
+        role?: string;
+        data?: Record<string, unknown>;
+      };
+    }) => Promise<{ user?: { id?: string; email?: string | null } }>;
     getSession: (args: { headers: Headers }) => Promise<unknown>;
   };
 };

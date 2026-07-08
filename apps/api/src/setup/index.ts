@@ -15,14 +15,19 @@ import { resolve } from 'path';
 import { spawnSync } from 'child_process';
 import { config } from '../config';
 import { supabaseAuth } from '../middleware/auth';
-import { eq, sql } from 'drizzle-orm';
-import { accounts } from '@kortix/db';
+import { and, eq, sql } from 'drizzle-orm';
+import { accountMembers, accounts, betterAuthUser } from '@kortix/db';
+import { getBetterAuthRuntime } from '../auth/better-auth';
+import { isUuidCompatibleUserId } from '../auth/principal';
+import { bootstrapPersonalAccount } from '../accounts/core/bootstrap-personal-account';
 import { db, hasDatabase } from '../shared/db';
 import { resolveAccountId } from '../shared/resolve-account';
 import { getSupabase } from '../shared/supabase';
 /** Shape mirrors the legacy LocalSandboxHealthCheck (now removed) so the
  *  frontend health UI keeps reading the same `{ok, error?}` per check. */
 type HealthCheck = { ok: boolean; error?: string };
+type BetterAuthBootstrapUser = { id: string; email: string };
+type KortixOwnerState = { userId: string; accountId: string };
 
 export const setupApp = makeOpenApiApp<AppEnv>();
 
@@ -129,6 +134,138 @@ async function fetchMasterJson<T>(path: string, init: RequestInit = {}, timeoutM
   throw lastErr instanceof Error ? lastErr : new Error('Failed to reach sandbox master');
 }
 
+function isBetterAuthSelfHostSetup(): boolean {
+  return config.KORTIX_AUTH_PROVIDER === 'better_auth';
+}
+
+async function hasLegacySupabaseUsers(): Promise<boolean> {
+  const result = await db.execute(
+    sql`SELECT EXISTS(SELECT 1 FROM auth.users LIMIT 1) AS has_users`
+  );
+  const queryResult = result as { rows?: Array<{ has_users?: boolean | 't' | 'f' }> } | Array<{ has_users?: boolean | 't' | 'f' }>;
+  const row = Array.isArray(queryResult) ? queryResult[0] : queryResult.rows?.[0];
+  return row?.has_users === true || row?.has_users === 't';
+}
+
+async function getBetterAuthUsers(limit = 2): Promise<BetterAuthBootstrapUser[]> {
+  return db
+    .select({ id: betterAuthUser.id, email: betterAuthUser.email })
+    .from(betterAuthUser)
+    .limit(limit);
+}
+
+async function getBetterAuthUserByEmail(email: string): Promise<BetterAuthBootstrapUser | null> {
+  const [user] = await db
+    .select({ id: betterAuthUser.id, email: betterAuthUser.email })
+    .from(betterAuthUser)
+    .where(eq(betterAuthUser.email, email))
+    .limit(1);
+
+  return user ?? null;
+}
+
+async function getKortixPersonalOwners(limit = 2): Promise<KortixOwnerState[]> {
+  return db
+    .select({
+      userId: accountMembers.userId,
+      accountId: accountMembers.accountId,
+    })
+    .from(accountMembers)
+    .innerJoin(accounts, eq(accountMembers.accountId, accounts.accountId))
+    .where(
+      and(
+        eq(accountMembers.accountRole, 'owner'),
+        eq(accountMembers.userId, accountMembers.accountId),
+      ),
+    )
+    .limit(limit);
+}
+
+async function getKortixPersonalOwner(userId: string): Promise<KortixOwnerState | null> {
+  const [owner] = await db
+    .select({
+      userId: accountMembers.userId,
+      accountId: accountMembers.accountId,
+    })
+    .from(accountMembers)
+    .innerJoin(accounts, eq(accountMembers.accountId, accounts.accountId))
+    .where(
+      and(
+        eq(accountMembers.userId, userId),
+        eq(accountMembers.accountId, userId),
+        eq(accountMembers.accountRole, 'owner'),
+      ),
+    )
+    .limit(1);
+
+  return owner ?? null;
+}
+
+async function hasCompleteBetterAuthOwnerSetup(): Promise<boolean> {
+  const users = await getBetterAuthUsers(2);
+  if (users.length === 0) return false;
+
+  for (const user of users) {
+    if (await getKortixPersonalOwner(user.id)) return true;
+  }
+
+  return false;
+}
+
+async function createBetterAuthOwnerUser(args: {
+  email: string;
+  password: string;
+  userId?: string;
+}): Promise<BetterAuthBootstrapUser> {
+  let runtime: ReturnType<typeof getBetterAuthRuntime>;
+  try {
+    runtime = getBetterAuthRuntime();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`Better Auth runtime unavailable: ${message}`);
+  }
+
+  const result = await runtime.api.createUser({
+    body: {
+      email: args.email,
+      password: args.password,
+      name: args.email,
+      role: 'admin',
+      ...(args.userId ? { data: { id: args.userId } } : {}),
+    },
+  });
+  const user = result.user;
+  if (!user?.id) {
+    throw new Error('Better Auth did not return a user id');
+  }
+  if (!isUuidCompatibleUserId(user.id)) {
+    throw new Error('Better Auth returned a non-UUID-compatible user id');
+  }
+
+  return { id: user.id, email: user.email ?? args.email };
+}
+
+async function ensureBetterAuthOwnerAccount(user: BetterAuthBootstrapUser): Promise<void> {
+  if (!isUuidCompatibleUserId(user.id)) {
+    throw new Error('Better Auth user id is not UUID-compatible');
+  }
+
+  const { accountId } = await bootstrapPersonalAccount(user.id, user.email);
+  if (accountId !== user.id) {
+    throw new Error('Owner bootstrap resolved a non-personal account');
+  }
+
+  const owner = await getKortixPersonalOwner(user.id);
+  if (!owner) {
+    throw new Error('Owner account/member missing after bootstrap');
+  }
+
+  await db
+    .update(accounts)
+    .set({ setupCompleteAt: null, setupWizardStep: 2, updatedAt: new Date() })
+    .where(eq(accounts.accountId, user.id));
+}
+
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
 /**
@@ -159,16 +296,11 @@ setupApp.openapi(
       return c.json({ installed: null, error: 'Database not configured' }, 503);
     }
 
-    // Query auth.users directly via the existing postgres connection.
-    // This is reliable regardless of Supabase version / service role key format.
-    const result = await db.execute(
-      sql`SELECT EXISTS(SELECT 1 FROM auth.users LIMIT 1) AS has_users`
-    );
-    const queryResult = result as { rows?: Array<{ has_users?: boolean | 't' | 'f' }> } | Array<{ has_users?: boolean | 't' | 'f' }>;
-    const row = Array.isArray(queryResult) ? queryResult[0] : queryResult.rows?.[0];
-    const hasUsers = row?.has_users === true || row?.has_users === 't';
+    if (isBetterAuthSelfHostSetup()) {
+      return c.json({ installed: await hasCompleteBetterAuthOwnerSetup() });
+    }
 
-    return c.json({ installed: hasUsers });
+    return c.json({ installed: await hasLegacySupabaseUsers() });
   } catch (err) {
     console.error('[setup] install-status error:', err);
     return c.json({ installed: null, error: 'Internal error' }, 503);
@@ -255,6 +387,43 @@ setupApp.openapi(
       return c.json({ success: false, error: 'Password must be at least 6 characters' }, 400);
     }
 
+    if (isBetterAuthSelfHostSetup()) {
+      const users = await getBetterAuthUsers(2);
+      const requestedUser = await getBetterAuthUserByEmail(email);
+      const owners = await getKortixPersonalOwners(2);
+
+      if (users.length > 1 || owners.length > 1) {
+        return c.json({ success: false, error: 'Owner setup is in a partial state; inspect Better Auth users and Kortix account owners' }, 409);
+      }
+
+      const completeOwner = users.find((user) => owners.some((owner) => owner.userId === user.id));
+      if (completeOwner) {
+        return c.json({ success: false, error: 'Owner already exists' }, 409);
+      }
+
+      if (users.length === 1 && owners.length === 1 && users[0].id !== owners[0].userId) {
+        return c.json({ success: false, error: 'Owner setup is in a partial state; inspect Better Auth users and Kortix account owners' }, 409);
+      }
+
+      if (users.length === 1 && !requestedUser) {
+        return c.json({ success: false, error: 'Owner user exists but account bootstrap is incomplete; retry with the existing owner email' }, 409);
+      }
+
+      let ownerUser = requestedUser;
+      if (!ownerUser) {
+        const orphanedOwner = owners[0];
+        ownerUser = await createBetterAuthOwnerUser({
+          email,
+          password,
+          userId: orphanedOwner?.userId,
+        });
+      }
+
+      await ensureBetterAuthOwnerAccount(ownerUser);
+
+      return c.json({ success: true, created: !requestedUser, email });
+    }
+
     const supabase = getSupabase();
     const listed = await supabase.auth.admin.listUsers({ page: 1, perPage: 1 });
     if (listed.error) {
@@ -279,13 +448,9 @@ setupApp.openapi(
     const userId = data.user?.id;
     if (userId) {
       try {
-        const accountId = await resolveAccountId(userId);
-        await db
-          .update(accounts)
-          .set({ setupCompleteAt: null, setupWizardStep: 2, updatedAt: new Date() })
-          .where(eq(accounts.accountId, accountId));
+        await ensureBetterAuthOwnerAccount({ id: userId, email });
       } catch {
-        // best effort
+        // best effort for legacy Supabase bootstrap
       }
     }
 

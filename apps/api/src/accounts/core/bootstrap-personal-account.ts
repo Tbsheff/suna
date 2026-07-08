@@ -43,10 +43,7 @@ export async function bootstrapPersonalAccount(
       try {
         await initializeFreeTierAccount(userId);
       } catch (err) {
-        console.warn(
-          `[accounts] Failed to initialize free tier for ${userId}:`,
-          err,
-        );
+        console.warn(`[accounts] Failed to initialize free tier for ${userId}:`, err);
       }
     }
 
@@ -59,5 +56,19 @@ export async function bootstrapPersonalAccount(
     .where(eq(accountMembers.userId, userId))
     .limit(1);
 
-  return { accountId: membership?.accountId ?? userId, created: false };
+  if (membership) {
+    return { accountId: membership.accountId, created: false };
+  }
+
+  await db
+    .insert(accountMembers)
+    .values({
+      userId,
+      accountId: userId,
+      accountRole: 'owner',
+      isSuperAdmin: true,
+    })
+    .onConflictDoNothing();
+
+  return { accountId: userId, created: false };
 }
