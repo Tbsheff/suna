@@ -40,9 +40,8 @@ The owner bootstrap route is public by design only while setup is incomplete. Pr
 - [ ] Partial bootstrap failure is observable and recoverable without manual DB surgery for normal cases.
 
 ## Done summary
-
-_Not started._
-
+Moved fresh self-host owner bootstrap to Better Auth Admin while preserving legacy Supabase bootstrap outside Better Auth mode. Added guarded partial-state recovery, Kortix personal owner/member verification, UUID-compatible owner constraints, and focused unit coverage for setup safety.
 ## Evidence
-
-_Not started._
+- Commits: 069e227, 195266a, 7251d32168ecfd7dbba8e7d142d58739a8f01242
+- Tests: cd apps/api && bun run typecheck, cd apps/api && bun test src/__tests__/unit-setup-bootstrap-owner.test.ts, ./node_modules/.bin/biome check apps/api/src/accounts/core/bootstrap-personal-account.ts apps/api/src/__tests__/unit-setup-bootstrap-owner.test.ts
+- PRs:
