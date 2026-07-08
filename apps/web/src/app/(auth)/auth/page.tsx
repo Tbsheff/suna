@@ -685,6 +685,8 @@ function AuthContent() {
   const [phase, setPhase] = useState<'lock' | 'form'>('lock');
   const prefersReducedMotion = useReducedMotion();
   const hasStartedMobileHandoff = useRef(false);
+  const runtimeEnv = useMemo(() => getEnv(), []);
+  const betterAuthMode = isFreshSelfHostBetterAuth(runtimeEnv);
 
   // A web session may already exist when the mobile user returns to this page.
   // Preserve the native handoff instead of routing that browser session to the
@@ -697,6 +699,13 @@ function AuthContent() {
       // Do not fall through to the web dashboard on that second pass: it can
       // cancel the native handoff before the OS claims the app link.
       if (hasStartedMobileHandoff.current) return;
+      if (betterAuthMode) {
+        hasStartedMobileHandoff.current = true;
+        const fallbackUrl = new URL(returnUrl, window.location.origin);
+        fallbackUrl.searchParams.set('auth_error', 'mobile_handoff_unavailable');
+        router.replace(`${fallbackUrl.pathname}${fallbackUrl.search}`);
+        return;
+      }
       if (!session?.access_token || !session.refresh_token) return;
 
       const handoffUrl = buildMobileSessionHandoffUrl({
@@ -713,7 +722,7 @@ function AuthContent() {
     }
 
     router.replace(returnUrl);
-  }, [isLoading, mobileCallbackState, returnUrl, router, session, user]);
+  }, [betterAuthMode, isLoading, mobileCallbackState, returnUrl, router, session, user]);
 
   // Keyboard: Enter/Space opens form, Escape closes it.
   useEffect(() => {
