@@ -78,7 +78,7 @@ const envSchema = z.object({
     .default('dev'),
 
   // ── Supabase (required only when KORTIX_AUTH_PROVIDER=supabase) ──────────
-  SUPABASE_URL: optUrl(''),
+  SUPABASE_URL: optStr,
   SUPABASE_SERVICE_ROLE_KEY: optStr,
 
   // ── Better Auth (required only when KORTIX_AUTH_PROVIDER=better_auth) ────
@@ -490,6 +490,8 @@ function validateEnv(): z.infer<typeof envSchema> {
   if (authProvider === 'supabase') {
     if (!raw.SUPABASE_URL) {
       issues.push({ var: 'SUPABASE_URL', message: 'Required when KORTIX_AUTH_PROVIDER=supabase', level: 'error' });
+    } else if (!/^https?:\/\//.test(String(raw.SUPABASE_URL))) {
+      issues.push({ var: 'SUPABASE_URL', message: 'Must be a valid HTTP(S) URL', level: 'error' });
     }
     if (!raw.SUPABASE_SERVICE_ROLE_KEY) {
       issues.push({ var: 'SUPABASE_SERVICE_ROLE_KEY', message: 'Required when KORTIX_AUTH_PROVIDER=supabase', level: 'error' });
@@ -500,6 +502,8 @@ function validateEnv(): z.infer<typeof envSchema> {
     }
     if (!raw.BETTER_AUTH_SECRET) {
       issues.push({ var: 'BETTER_AUTH_SECRET', message: 'Required when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });
+    } else if (String(raw.BETTER_AUTH_SECRET).length < 32) {
+      issues.push({ var: 'BETTER_AUTH_SECRET', message: 'Must be at least 32 characters for session signing', level: 'error' });
     }
     if (!raw.BETTER_AUTH_TRUSTED_ORIGINS) {
       issues.push({ var: 'BETTER_AUTH_TRUSTED_ORIGINS', message: 'Required when KORTIX_AUTH_PROVIDER=better_auth', level: 'error' });

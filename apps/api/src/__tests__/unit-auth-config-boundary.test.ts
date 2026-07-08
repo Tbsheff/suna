@@ -34,6 +34,8 @@ const baseEnv = {
   FRONTEND_URL: 'http://localhost:3000',
 };
 
+const strongBetterAuthSecret = 'better-auth-test-secret-at-least-32-chars';
+
 async function importConfig(env: Record<string, string>) {
   const proc = Bun.spawn({
     cmd: ['bun', '--eval', "await import('./src/config.ts'); console.log('CONFIG_OK')"],
@@ -58,8 +60,9 @@ describe('auth provider config boundary', () => {
     const result = await importConfig({
       KORTIX_AUTH_PROVIDER: 'better_auth',
       KORTIX_AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
+      SUPABASE_URL: 'not-a-url',
       BETTER_AUTH_URL: 'http://localhost:8008',
-      BETTER_AUTH_SECRET: 'better-auth-test-secret',
+      BETTER_AUTH_SECRET: strongBetterAuthSecret,
       BETTER_AUTH_TRUSTED_ORIGINS: 'http://localhost:3000',
       BETTER_AUTH_COOKIE_SAME_SITE: 'lax',
       BETTER_AUTH_COOKIE_SECURE: 'false',
@@ -85,12 +88,45 @@ describe('auth provider config boundary', () => {
     expect(result.stderr).toContain('SUPABASE_SERVICE_ROLE_KEY');
   });
 
+  test('Supabase provider validates Supabase URL shape only when active', async () => {
+    const result = await importConfig({
+      KORTIX_AUTH_PROVIDER: 'supabase',
+      KORTIX_AUTH_DEPLOYMENT_MODE: 'dev',
+      SUPABASE_URL: 'not-a-url',
+      SUPABASE_SERVICE_ROLE_KEY: 'supabase-service-role',
+      DAYTONA_API_KEY: 'daytona-key',
+      DAYTONA_SERVER_URL: 'https://daytona.example.test',
+      DAYTONA_TARGET: 'local',
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('SUPABASE_URL');
+    expect(result.stderr).toContain('Must be a valid HTTP(S) URL');
+  });
+
+  test('Better Auth requires a signing secret with safe minimum length', async () => {
+    const result = await importConfig({
+      KORTIX_AUTH_PROVIDER: 'better_auth',
+      KORTIX_AUTH_DEPLOYMENT_MODE: 'fresh_self_host',
+      BETTER_AUTH_URL: 'http://localhost:8008',
+      BETTER_AUTH_SECRET: 'too-short',
+      BETTER_AUTH_TRUSTED_ORIGINS: 'http://localhost:3000',
+      BETTER_AUTH_COOKIE_SAME_SITE: 'lax',
+      BETTER_AUTH_COOKIE_SECURE: 'false',
+      ALLOWED_SANDBOX_PROVIDERS: 'none',
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('BETTER_AUTH_SECRET');
+    expect(result.stderr).toContain('at least 32 characters');
+  });
+
   test('Better Auth remains restricted to fresh self-host mode', async () => {
     const result = await importConfig({
       KORTIX_AUTH_PROVIDER: 'better_auth',
       KORTIX_AUTH_DEPLOYMENT_MODE: 'managed',
       BETTER_AUTH_URL: 'http://localhost:8008',
-      BETTER_AUTH_SECRET: 'better-auth-test-secret',
+      BETTER_AUTH_SECRET: strongBetterAuthSecret,
       BETTER_AUTH_TRUSTED_ORIGINS: 'http://localhost:3000',
       BETTER_AUTH_COOKIE_SAME_SITE: 'lax',
       BETTER_AUTH_COOKIE_SECURE: 'false',
