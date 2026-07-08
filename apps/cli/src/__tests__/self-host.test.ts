@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -9,7 +9,7 @@ const CLI_ENTRY = join(CLI_ROOT, 'src', 'index.ts');
 let homeDir: string | null = null;
 
 async function runCli(args: string[]) {
-  homeDir = mkdtempSync(join(tmpdir(), 'kortix-self-host-test-'));
+  homeDir ??= mkdtempSync(join(tmpdir(), 'kortix-self-host-test-'));
   const proc = Bun.spawn({
     cmd: [process.execPath, CLI_ENTRY, ...args],
     env: {
@@ -34,6 +34,13 @@ async function runCli(args: string[]) {
 function readInstanceFile(instance: string, file: string): string {
   if (!homeDir) throw new Error('missing test home');
   return readFileSync(join(homeDir, '.config', 'kortix', 'self-host', instance, file), 'utf8');
+}
+
+function writeInstanceFile(instance: string, file: string, contents: string): void {
+  if (!homeDir) homeDir = mkdtempSync(join(tmpdir(), 'kortix-self-host-test-'));
+  const path = join(homeDir, '.config', 'kortix', 'self-host', instance, file);
+  mkdirSync(resolve(path, '..'), { recursive: true });
+  writeFileSync(path, contents, 'utf8');
 }
 
 afterEach(() => {
@@ -83,5 +90,29 @@ describe('kortix self-host generator', () => {
     expect(dbInit).toContain('CREATE SCHEMA IF NOT EXISTS kortix;');
     expect(dbInit).not.toContain('pg_net');
     expect(dbInit).not.toContain('supabase_auth_admin');
+  });
+
+  test('refuses to rewrite legacy Supabase instances onto a fresh Postgres volume', async () => {
+    const instance = 'legacy';
+    writeInstanceFile(
+      instance,
+      '.env',
+      [
+        'KORTIX_VERSION=0.9.99',
+        'PUBLIC_URL=http://localhost:13737',
+        'API_PUBLIC_URL=http://localhost:13738',
+        'SUPABASE_PUBLIC_URL=http://localhost:13740',
+        'SUPABASE_SERVICE_ROLE_KEY=legacy-service-role',
+        'POSTGRES_PASSWORD=legacy-password',
+        '',
+      ].join('\n'),
+    );
+    writeInstanceFile(instance, 'docker-compose.yml', 'services:\n  supabase-db:\n    image: supabase/postgres:15\n');
+
+    const result = await runCli(['self-host', 'init', '--instance', instance, '--yes', '--tag', 'test']);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Legacy Supabase self-host instance "legacy" detected');
+    expect(readInstanceFile(instance, 'docker-compose.yml')).toContain('supabase-db:');
   });
 });

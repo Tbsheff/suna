@@ -216,6 +216,9 @@ async function selfHostInit(flags: GlobalFlags): Promise<number> {
   mkdirSync(dir, { recursive: true });
 
   const existing = loadEnv(flags.instance);
+  if (existing && isLegacySupabaseConfig(flags.instance, existing)) {
+    return refuseLegacySupabaseMutation(flags.instance);
+  }
   const env = { ...defaultEnv(flags), ...(existing ?? {}) };
 
   env.KORTIX_VERSION = flags.tag;
@@ -264,6 +267,9 @@ async function selfHostStart(flags: GlobalFlags): Promise<number> {
   }
 
   const env = loadEnvWithDefaults(flags)!;
+  if (isLegacySupabaseConfig(flags.instance, env)) {
+    return refuseLegacySupabaseMutation(flags.instance);
+  }
   if (shouldPrompt(flags) && integrationReviewNeeded(env)) {
     await configureIntegrations(env);
   }
@@ -345,6 +351,9 @@ async function selfHostUpdate(flags: GlobalFlags): Promise<number> {
   }
 
   const env = loadEnvWithDefaults(flags)!;
+  if (isLegacySupabaseConfig(flags.instance, env)) {
+    return refuseLegacySupabaseMutation(flags.instance);
+  }
   const oldVersion = env.KORTIX_VERSION || 'unknown';
   const localImageMode = env.KORTIX_LOCAL_IMAGES === 'true' || shouldUseLocalSourceImages(flags);
 
@@ -491,6 +500,9 @@ function selfHostEnv(args: string[], flags: GlobalFlags): number {
     return 0;
   }
   if (action === 'set') {
+    if (isLegacySupabaseConfig(flags.instance, env)) {
+      return refuseLegacySupabaseMutation(flags.instance);
+    }
     if (args.length === 0) {
       process.stderr.write(`${status.err('Pass KEY=VALUE pairs.')}\n`);
       return 2;
@@ -519,6 +531,9 @@ async function selfHostConfigure(flags: GlobalFlags): Promise<number> {
     process.stderr.write(`${status.err('Self-host is not initialized. Run `kortix self-host init` first.')}\n`);
     return 1;
   }
+  if (isLegacySupabaseConfig(flags.instance, env)) {
+    return refuseLegacySupabaseMutation(flags.instance);
+  }
   await configureIntegrations(env);
   writeEnv(flags.instance, env);
   writeDbInit(flags.instance);
@@ -534,12 +549,17 @@ async function configureIntegrations(env: SelfHostEnv): Promise<void> {
   process.stdout.write(`  ${C.dim}Press enter to skip anything you do not use yet.${C.reset}\n\n`);
 
   // Sandbox runtime — where agents execute. Like Kortix Cloud, self-host runs
-  // sandboxes on Daytona; the wizard just collects the API key.
-  env.ALLOWED_SANDBOX_PROVIDERS = 'daytona';
+  // sandboxes on Daytona when a key is provided. Skipping keeps auth-only mode.
   process.stdout.write(`  ${C.dim}Agent sandbox runtime: Daytona (https://app.daytona.io)${C.reset}\n`);
-  env.DAYTONA_API_KEY = await promptSecret('Daytona API key', env.DAYTONA_API_KEY);
-  env.DAYTONA_SERVER_URL = await prompt('Daytona server URL', env.DAYTONA_SERVER_URL || 'https://app.daytona.io/api');
-  env.DAYTONA_TARGET = await prompt('Daytona target/region', env.DAYTONA_TARGET || 'us');
+  const daytonaApiKey = await promptSecret('Daytona API key', env.DAYTONA_API_KEY);
+  env.DAYTONA_API_KEY = daytonaApiKey;
+  if (daytonaApiKey) {
+    env.ALLOWED_SANDBOX_PROVIDERS = 'daytona';
+    env.DAYTONA_SERVER_URL = await prompt('Daytona server URL', env.DAYTONA_SERVER_URL || 'https://app.daytona.io/api');
+    env.DAYTONA_TARGET = await prompt('Daytona target/region', env.DAYTONA_TARGET || 'us');
+  } else {
+    env.ALLOWED_SANDBOX_PROVIDERS = 'none';
+  }
 
   const freestyleMode = await selectFrom('App deployments (Freestyle): skip/configure', ['skip', 'configure'] as const, freestyleConfigured(env) ? 'configure' : 'skip');
   if (freestyleMode === 'configure') {
@@ -622,6 +642,10 @@ function sandboxProviders(env: SelfHostEnv): string[] {
   return value.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
+function sandboxProvidersDisabled(env: SelfHostEnv): boolean {
+  return sandboxProviders(env).length === 0;
+}
+
 /** A provider is "ready" if daytona has an API key. */
 function sandboxProviderConfigured(env: SelfHostEnv): boolean {
   const providers = sandboxProviders(env);
@@ -643,10 +667,9 @@ function gitProviderConfigured(env: SelfHostEnv): boolean {
 }
 
 function integrationReviewNeeded(env: SelfHostEnv): boolean {
-  // Both the sandbox runtime (the API won't boot without it) and managed git
-  // (you can't create projects without it) are required, so a missing one always
-  // warrants the wizard — even after a prior review.
-  if (!sandboxProviderConfigured(env)) return true;
+  // An explicit "none" sandbox provider is an auth-only smoke mode. Don't force
+  // the wizard to turn it into Daytona until the user runs configure and enters a key.
+  if (!sandboxProvidersDisabled(env) && !sandboxProviderConfigured(env)) return true;
   if (!gitProviderConfigured(env)) return true;
   if (env.KORTIX_SELF_HOST_INTEGRATIONS_REVIEWED === 'true') return false;
   return !(freestyleConfigured(env) && inferGithubMode(env) !== 'none' && pipedreamConfigured(env));
@@ -1057,6 +1080,28 @@ CREATE SCHEMA IF NOT EXISTS kortix;
 `;
 
   writeFileSync(join(dbDir, 'kortix.sql'), kortix, 'utf8');
+}
+
+function isLegacySupabaseConfig(instance: string, env: SelfHostEnv): boolean {
+  if (env.KORTIX_AUTH_PROVIDER === 'supabase' || env.KORTIX_AUTH_DEPLOYMENT_MODE === 'legacy_self_host') {
+    return true;
+  }
+  if (LEGACY_SUPABASE_ENV_KEYS.some((key) => Boolean(env[key]))) {
+    return true;
+  }
+  const composeFile = composePath(instance);
+  if (!existsSync(composeFile)) return false;
+  const composeText = readFileSync(composeFile, 'utf8');
+  return /\bsupabase-(db|auth|rest|kong)\b/.test(composeText);
+}
+
+function refuseLegacySupabaseMutation(instance: string): number {
+  process.stderr.write(
+    `${status.err(
+      `Legacy Supabase self-host instance "${instance}" detected. Fresh Better Auth self-host cannot be applied in-place; create a new instance or run an explicit migration first.`,
+    )}\n`,
+  );
+  return 1;
 }
 
 function loadEnv(instance: string): SelfHostEnv | null {
