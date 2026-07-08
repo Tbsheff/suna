@@ -71,9 +71,8 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 - [ ] Test docs describe Better Auth fixture defaults, explicit legacy Supabase provider mode, cleanup database requirements, and cookie-to-PAT credential behavior.
 
 ## Done summary
-
-_Not started._
-
+Updated the Better Auth/Postgres self-host documentation, env templates, ADR/security/testing guidance, and stale auth comments to reflect the implemented provider-mode runtime, cookie-first seam, auth-only sandbox default, legacy Supabase refusal behavior, test fixture defaults, and deferred OAuth/magic/MFA/mobile/storage features.
 ## Evidence
-
-_Not started._
+- Commits: 462fb81dc4d61eb768cd1515d53f968e6328235b
+- Tests: git diff --check, env PATH=/Users/tylersheffield/.nvm/versions/node/v22.23.1/bin:/Users/tylersheffield/.bun/bin:$PATH pnpm --filter @kortix/db test, env PATH=/Users/tylersheffield/.nvm/versions/node/v22.23.1/bin:/Users/tylersheffield/.bun/bin:$PATH pnpm --filter @kortix/cli exec bun test src/__tests__/self-host.test.ts, env PATH=/Users/tylersheffield/.nvm/versions/node/v22.23.1/bin:/Users/tylersheffield/.bun/bin:$PATH pnpm --filter Kortix-Computer-Frontend lint
+- PRs:
