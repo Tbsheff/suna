@@ -6,6 +6,7 @@ import {
 } from '../auth/better-auth-session';
 import {
   PREVIEW_CREDENTIAL_MAX_AGE_SECONDS,
+  PREVIEW_CREDENTIAL_PREFIX,
   PREVIEW_SESSION_COOKIE,
   mintPreviewCredential,
   verifyPreviewCredential,
@@ -483,6 +484,20 @@ export async function combinedAuth(c: Context, next: Next) {
       await next();
       return;
     }
+    if (token.startsWith(PREVIEW_CREDENTIAL_PREFIX)) {
+      if (
+        isFreshBetterAuthSelfHost() &&
+        (await tryBetterAuthHumanSession(c, next, {
+          previewSandboxId,
+          setPreviewCredential: true,
+        }))
+      ) {
+        return;
+      }
+      clearPreviewSessionCookie(c);
+      auditLoginFail({ c, reason: 'invalid_preview_session', authType: 'preview' });
+      throw new HTTPException(401, { message: 'Invalid or expired preview session' });
+    }
   }
 
   if (token && isServiceAccountToken(token)) {
@@ -749,6 +764,14 @@ function setPreviewSessionCookie(c: Context, token: string) {
   );
 }
 
+function clearPreviewSessionCookie(c: Context) {
+  c.header(
+    'Set-Cookie',
+    `${PREVIEW_SESSION_COOKIE}=; Path=/v1/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+    { append: true },
+  );
+}
+
 async function tryBetterAuthHumanSession(
   c: Context,
   next: Next,
@@ -757,54 +780,54 @@ async function tryBetterAuthHumanSession(
     setPreviewCredential?: boolean;
   } = {},
 ): Promise<boolean> {
+  let principal: Awaited<ReturnType<typeof resolveBetterAuthHumanPrincipal>>;
   try {
-    const principal = await resolveBetterAuthHumanPrincipal(c.req.raw.headers);
-    if (!principal) return false;
-
-    if (
-      opts.previewSandboxId &&
-      !(await canAccessPreviewSandbox({
-        previewSandboxId: opts.previewSandboxId,
-        userId: principal.userId,
-      }))
-    ) {
-      auditLoginFail({
-        c,
-        reason: 'preview_sandbox_not_authorized',
-        authType: 'better_auth',
-        userId: principal.userId,
-      });
-      throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
-    }
-
-    applyAuthPrincipal(c, principal);
-    if (opts.setPreviewCredential) {
-      setPreviewSessionCookie(
-        c,
-        mintPreviewCredential({
-          userId: principal.userId,
-          sessionId: principal.sessionId,
-        }),
-      );
-    }
-    auditLoginSuccess({
-      c,
-      userId: principal.userId,
-      authType: 'better_auth',
-      metadata: {
-        verify_path: 'better_auth_session',
-        aal: null,
-        aal_reason: 'unavailable_until_better_auth_mfa',
-      },
-    });
-    await next();
-    return true;
+    principal = await resolveBetterAuthHumanPrincipal(c.req.raw.headers);
   } catch (err) {
-    if (err instanceof HTTPException) throw err;
     console.warn('[auth] Better Auth session verification failed', err);
     auditLoginFail({ c, reason: 'better_auth_session_error', authType: 'better_auth' });
     throw new HTTPException(401, { message: 'Invalid or expired Better Auth session' });
   }
+  if (!principal) return false;
+
+  if (
+    opts.previewSandboxId &&
+    !(await canAccessPreviewSandbox({
+      previewSandboxId: opts.previewSandboxId,
+      userId: principal.userId,
+    }))
+  ) {
+    auditLoginFail({
+      c,
+      reason: 'preview_sandbox_not_authorized',
+      authType: 'better_auth',
+      userId: principal.userId,
+    });
+    throw new HTTPException(403, { message: 'Not authorized to access this sandbox' });
+  }
+
+  applyAuthPrincipal(c, principal);
+  if (opts.setPreviewCredential) {
+    setPreviewSessionCookie(
+      c,
+      mintPreviewCredential({
+        userId: principal.userId,
+        sessionId: principal.sessionId,
+      }),
+    );
+  }
+  auditLoginSuccess({
+    c,
+    userId: principal.userId,
+    authType: 'better_auth',
+    metadata: {
+      verify_path: 'better_auth_session',
+      aal: null,
+      aal_reason: 'unavailable_until_better_auth_mfa',
+    },
+  });
+  await next();
+  return true;
 }
 
 function extractPreviewSandboxId(path: string): string | null {

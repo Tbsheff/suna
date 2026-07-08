@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 
 const BETTER_AUTH_USER_ID = '018f3f2a-4a2b-7b12-9cde-123456789abc';
 let betterAuthEnabled = true;
@@ -102,6 +103,13 @@ function appWith(middleware: typeof combinedAuth) {
       sessionId: c.get('sessionId' as never),
     }),
   );
+  app.get('/boom', () => {
+    throw new Error('route exploded');
+  });
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
+    return c.json({ error: err.message }, 500);
+  });
   return app;
 }
 
@@ -173,5 +181,26 @@ describe('Better Auth middleware handoff', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
+  });
+
+  test('expired opaque preview cookies refresh from a valid Better Auth browser session', async () => {
+    const res = await appWith(combinedAuth).request('/v1/p/sandbox-1/8000/status', {
+      headers: {
+        Cookie: 'better-auth.session_token=valid; __preview_session=kortix_preview_expired.invalid',
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).authType).toBe('better_auth');
+    expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
+  });
+
+  test('downstream route errors stay route errors after Better Auth verification', async () => {
+    const res = await appWith(combinedAuth).request('/boom', {
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'route exploded' });
   });
 });
