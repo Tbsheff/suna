@@ -218,6 +218,16 @@ describe('Better Auth middleware handoff', () => {
     expect(supabaseVerifyCalls).toBe(0);
   });
 
+  test('combinedAuth rejects invalid Kortix PATs without Supabase fallback in fresh self-host mode', async () => {
+    const res = await appWith(combinedAuth).request('/probe', {
+      headers: { Authorization: 'Bearer kortix_pat_bad' },
+    });
+
+    expect(res.status).toBe(401);
+    expect(await res.text()).toContain('invalid PAT');
+    expect(supabaseVerifyCalls).toBe(0);
+  });
+
   test('combinedAuth keeps service-account bearers separate from human sessions', async () => {
     const res = await appWith(combinedAuth).request('/probe', {
       headers: { Authorization: 'Bearer kortix_sa_live' },
@@ -295,6 +305,25 @@ describe('Better Auth middleware handoff', () => {
     expect(body.preview_token).toStartWith('kortix_preview_');
     expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
     await expect(authenticatePreviewPrincipal(body.preview_token, 'sandbox-1')).resolves.toBe(BETTER_AUTH_USER_ID);
+  });
+
+  test('preview routes accept an already-minted opaque preview session cookie without Better Auth cookies', async () => {
+    const mint = await previewAuthApp().request('/v1/p/auth', {
+      method: 'POST',
+      headers: { Cookie: 'better-auth.session_token=valid' },
+    });
+    const body = await mint.json();
+
+    const res = await appWith(combinedAuth).request('/v1/p/sandbox-1/8000/status', {
+      headers: { Cookie: `__preview_session=${encodeURIComponent(body.preview_token)}` },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: BETTER_AUTH_USER_ID,
+      authType: 'preview',
+    });
+    expect(res.headers.get('set-cookie')).toContain('__preview_session=kortix_preview_');
   });
 
   test('expired opaque preview cookies refresh from a valid Better Auth browser session', async () => {
