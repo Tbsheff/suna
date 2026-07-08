@@ -59,9 +59,8 @@ Do not only test web happy path. The API auth taxonomy is the risky surface and 
 - [ ] Test docs/env names no longer require Supabase for fresh self-host auth runs.
 
 ## Done summary
-
-_Not started._
-
+Updated the self-host auth fixtures and E2E checks for the Better Auth fresh self-host path, preserving legacy Supabase behavior only when explicitly selected. Added coverage for owner bootstrap safety, cookie-first SDK auth, preview credentials, token taxonomy, sandbox-disabled smoke behavior, and guarded Better Auth test-user cleanup.
 ## Evidence
-
-_Not started._
+- Commits: b85785ad85b8a944f0c13a2ed2f6b91e962a4396, ae5222058c44b76799c23a2f63db7bd82cc93f8e, b371d28055e32ba786e2d41c64c002554826d4d4, 7dd2f726e0a97364de22cc4891bdd8cb46fff97a, a3d7fb85d5625e28dd1b6b0b798df9cfb7cc4ea1, 0b2fdfb6e9a182eca0ca794cb7d47b9b481007b2
+- Tests: apps/api: bun test src/__tests__/unit-setup-bootstrap-owner.test.ts src/__tests__/unit-better-auth-middleware.test.ts, apps/api: bunx tsc --noEmit, packages/sdk: bun test src/platform/auth.test.ts src/platform/api-client.test.ts, packages/sdk: bunx tsc --noEmit, apps/web: bun test src/hooks/use-authenticated-preview-url.test.ts, apps/web: bunx tsc --noEmit, tests: bunx tsc --noEmit, apps/cli: bun test src/__tests__/self-host.test.ts, repo: bash -n apps/cli/scripts/self-host-e2e/run.sh, repo: git diff --check
+- PRs:
