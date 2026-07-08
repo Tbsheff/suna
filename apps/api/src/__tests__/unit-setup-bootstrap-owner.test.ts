@@ -6,7 +6,7 @@ const OWNER_ID = '00000000-0000-4000-a000-000000000001';
 const RECOVERED_ID = '00000000-0000-4000-a000-000000000002';
 const GENERATED_ID = '00000000-0000-4000-a000-000000000003';
 
-type BetterAuthUserRow = { id: string; email: string };
+type BetterAuthUserRow = { id: string; email: string; role?: string | null };
 type AccountRow = {
   accountId: string;
   name: string;
@@ -33,6 +33,7 @@ let createUserCalls: Array<{
   data?: Record<string, unknown>;
 }>;
 let generatedIndex: number;
+let transactionCount: number;
 
 type QueryRow = Record<string, unknown>;
 type InsertValues = Record<string, unknown>;
@@ -50,6 +51,7 @@ function resetState() {
   memberRows = [];
   createUserCalls = [];
   generatedIndex = 0;
+  transactionCount = 0;
 }
 
 function collectConditionValues(condition: unknown): Record<string, unknown> {
@@ -194,6 +196,12 @@ function createMockDb() {
     execute: async () => {
       throw new Error('legacy auth.users query should not run in Better Auth mode');
     },
+    transaction: async <T>(
+      fn: (tx: { execute: (query: unknown) => Promise<void> }) => Promise<T>,
+    ) => {
+      transactionCount += 1;
+      return fn({ execute: async () => undefined });
+    },
   };
 }
 
@@ -227,7 +235,7 @@ mock.module('../auth/better-auth', () => ({
           (body.data?.id as string | undefined) ??
           [GENERATED_ID, RECOVERED_ID][generatedIndex++] ??
           GENERATED_ID;
-        betterAuthRows.push({ id, email: body.email });
+        betterAuthRows.push({ id, email: body.email, role: body.role });
         return { user: { id, email: body.email } };
       },
     },
@@ -262,6 +270,7 @@ describe('Better Auth owner bootstrap', () => {
     expect(await res.json()).toEqual({ success: true, created: true, email: 'owner@example.test' });
     expect(createUserCalls).toHaveLength(1);
     expect(createUserCalls[0].role).toBe('admin');
+    expect(transactionCount).toBe(1);
     expect(accountRows.map((row) => row.accountId)).toEqual([GENERATED_ID]);
     expect(memberRows).toContainEqual(
       expect.objectContaining({
@@ -275,7 +284,7 @@ describe('Better Auth owner bootstrap', () => {
   });
 
   test('recovers when the Better Auth user exists but the Kortix account is missing', async () => {
-    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test' });
+    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test', role: 'admin' });
 
     const res = await bootstrapOwner();
 
@@ -290,6 +299,22 @@ describe('Better Auth owner bootstrap', () => {
     expect(memberRows).toContainEqual(
       expect.objectContaining({ userId: OWNER_ID, accountId: OWNER_ID }),
     );
+  });
+
+  test('rejects recovery for a pre-existing non-bootstrap Better Auth user', async () => {
+    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test', role: 'user' });
+
+    const res = await bootstrapOwner();
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      success: false,
+      error:
+        'Existing Better Auth user was not created by owner bootstrap; complete setup recovery manually',
+    });
+    expect(createUserCalls).toHaveLength(0);
+    expect(accountRows).toHaveLength(0);
+    expect(memberRows).toHaveLength(0);
   });
 
   test('recovers when the Kortix personal owner exists but the Better Auth user is missing', async () => {
@@ -312,12 +337,16 @@ describe('Better Auth owner bootstrap', () => {
 
     expect(res.status).toBe(200);
     expect(createUserCalls[0].data).toEqual({ id: OWNER_ID });
-    expect(betterAuthRows).toContainEqual({ id: OWNER_ID, email: 'owner@example.test' });
+    expect(betterAuthRows).toContainEqual({
+      id: OWNER_ID,
+      email: 'owner@example.test',
+      role: 'admin',
+    });
     expect(accountRows[0].setupWizardStep).toBe(2);
   });
 
   test('rejects re-running bootstrap after a complete owner exists', async () => {
-    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test' });
+    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test', role: 'admin' });
     accountRows.push({
       accountId: OWNER_ID,
       name: 'Owner Account',
@@ -341,7 +370,7 @@ describe('Better Auth owner bootstrap', () => {
   });
 
   test('rejects mismatched Better Auth user and Kortix orphan owner partial state', async () => {
-    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test' });
+    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test', role: 'admin' });
     accountRows.push({
       accountId: RECOVERED_ID,
       name: 'Other Owner Account',
@@ -374,7 +403,7 @@ describe('Better Auth owner bootstrap', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ installed: false });
 
-    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test' });
+    betterAuthRows.push({ id: OWNER_ID, email: 'owner@example.test', role: 'admin' });
     accountRows.push({
       accountId: OWNER_ID,
       name: 'Owner Account',
