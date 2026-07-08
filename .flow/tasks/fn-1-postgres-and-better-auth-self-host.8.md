@@ -27,6 +27,7 @@ Update documentation, env templates, and user/operator messaging so the new self
 - Document common owner-bootstrap recovery states and operator action: retry with the existing owner email when the Better Auth admin user exists without the Kortix account, retry to recreate a missing Better Auth user from an orphan Kortix personal owner, and inspect manually for non-admin or mismatched partial states.
 - Document auth-provider/deployment modes and which deployments still use Supabase until a separate cutover.
 - Document sandbox-disabled auth-only behavior using `ALLOWED_SANDBOX_PROVIDERS=none` and the expected `SANDBOX_PROVIDERS_UNAVAILABLE`/503 errors for sandbox-dependent endpoints.
+- Document the task 7 test harness behavior: fresh Better Auth fixture runs are the default, legacy Supabase fixture/admin/token paths are only used when `KE2E_AUTH_PROVIDER=supabase`, Better Auth user cleanup requires `KE2E_DATABASE_URL`/`E2E_DATABASE_URL`, and cookie sign-in may mint a Kortix PAT for API-style test credentials.
 - Ensure Better Auth secrets follow existing secret-management/dotenvx policy and examples do not encourage tracked plaintext secrets.
 - Add an ADR such as `docs/adr/006-postgres-better-auth-runtime.md` if the repo's ADR pattern supports it.
 
@@ -55,6 +56,7 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.4 implemented cookie-first web/API auth through compatibility token helper names, disabled Better Auth OAuth/magic/MFA surfaces, deferred mobile handoff where unavailable, and mints preview credentials through `/v1/p/auth` using Better Auth cookies. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.5 preserved legacy Supabase owner bootstrap outside fresh Better Auth mode and added explicit Better Auth/Kortix partial-state recovery and rejection messages. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.6 shipped the fresh self-host CLI generator, auth-only smoke scripts, `API_KEY_SECRET` preview credential env, sandbox-disabled default, and legacy Supabase in-place rewrite guard. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.7 made fresh Better Auth the default test fixture path, preserved legacy Supabase only behind `KE2E_AUTH_PROVIDER=supabase`, required cleanup DB access for Better Auth test users, and mints PAT credentials from cookie sign-in when needed. -->
 
 ## Acceptance
 - [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.
@@ -66,6 +68,7 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 - [ ] CLI generator docs describe fresh Postgres + Better Auth compose/env, auth-only defaults, `kortix self-host configure` sandbox enablement, and legacy Supabase rewrite refusal.
 - [ ] Better Auth secret generation/storage follows the existing secret-management/dotenvx policy.
 - [ ] Auth-provider mode and auth-only sandbox-disabled behavior, including `ALLOWED_SANDBOX_PROVIDERS=none` and `SANDBOX_PROVIDERS_UNAVAILABLE`, are documented.
+- [ ] Test docs describe Better Auth fixture defaults, explicit legacy Supabase provider mode, cleanup database requirements, and cookie-to-PAT credential behavior.
 
 ## Done summary
 
