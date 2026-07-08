@@ -21,6 +21,9 @@ Update documentation, env templates, and user/operator messaging so the new self
 - Document that task 2 leaves intentional fresh self-host compatibility shims for `auth.users`, `auth.uid()`, `auth.role()`, `basejump.account_user`, and Supabase roles, skips Supabase-only `pg_net`, and best-effort skips absent Supabase Storage seed statements.
 - Document the Better Auth table namespace as `better_auth`, and how backups/migrations should treat the repo-owned `betterAuthAdapterSchema` tables.
 - Document the auth-only self-host smoke command separately from the full sandbox/Daytona E2E path.
+- Document the task 6 CLI behavior exactly: fresh `kortix self-host init` generates Postgres + Better Auth env/compose, uses `API_KEY_SECRET` for signed opaque preview credentials, defaults auth-only installs to `ALLOWED_SANDBOX_PROVIDERS=none`, and only switches sandbox provisioning to Daytona after `kortix self-host configure` receives credentials.
+- Document that the task 6 auth-only smoke scripts already verify `/v1/setup/install-status`, `/v1/setup/bootstrap-owner`, Better Auth cookie sign-in, `/v1/accounts`, and `/v1/projects`, while `schema-check.sh` can validate generated Postgres/migration/bootstrap behavior without sandbox provisioning.
+- Document the task 6 legacy guard: CLI self-host commands refuse to rewrite detected legacy Supabase self-host instances in place, so operators must create a fresh Better Auth instance or run an explicit migration/cutover flow.
 - Document common owner-bootstrap recovery states and operator action: retry with the existing owner email when the Better Auth admin user exists without the Kortix account, retry to recreate a missing Better Auth user from an orphan Kortix personal owner, and inspect manually for non-admin or mismatched partial states.
 - Document auth-provider/deployment modes and which deployments still use Supabase until a separate cutover.
 - Document sandbox-disabled auth-only behavior using `ALLOWED_SANDBOX_PROVIDERS=none` and the expected `SANDBOX_PROVIDERS_UNAVAILABLE`/503 errors for sandbox-dependent endpoints.
@@ -51,6 +54,7 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 used fresh-self-host-only Better Auth session verification, predictable legacy Supabase JWT rejection, signed `kortix_preview_` credentials, and MFA/AAL safe-deny behavior. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.4 implemented cookie-first web/API auth through compatibility token helper names, disabled Better Auth OAuth/magic/MFA surfaces, deferred mobile handoff where unavailable, and mints preview credentials through `/v1/p/auth` using Better Auth cookies. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.5 preserved legacy Supabase owner bootstrap outside fresh Better Auth mode and added explicit Better Auth/Kortix partial-state recovery and rejection messages. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.6 shipped the fresh self-host CLI generator, auth-only smoke scripts, `API_KEY_SECRET` preview credential env, sandbox-disabled default, and legacy Supabase in-place rewrite guard. -->
 
 ## Acceptance
 - [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.
@@ -59,6 +63,7 @@ Docs are part of the acceptance for the runtime migration because stale Supabase
 - [ ] Security/testing docs use provider-neutral principal terminology from `AUTH_PRINCIPAL_KINDS` instead of “Supabase JWT” for human auth.
 - [ ] OAuth, magic link, MFA, SSO, mobile handoff, and storage replacement status is documented as supported, disabled, or deferred with next-step guidance.
 - [ ] Better Auth schema namespace and auth-only smoke verification are documented.
+- [ ] CLI generator docs describe fresh Postgres + Better Auth compose/env, auth-only defaults, `kortix self-host configure` sandbox enablement, and legacy Supabase rewrite refusal.
 - [ ] Better Auth secret generation/storage follows the existing secret-management/dotenvx policy.
 - [ ] Auth-provider mode and auth-only sandbox-disabled behavior, including `ALLOWED_SANDBOX_PROVIDERS=none` and `SANDBOX_PROVIDERS_UNAVAILABLE`, are documented.
 
