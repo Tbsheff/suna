@@ -9,9 +9,11 @@ Replace Supabase-coupled test fixtures, auth helpers, and self-host E2E checks w
 **Files:** `tests/src/fixtures/supabase.ts`, `tests/src/fixtures/principals.ts`, `tests/src/core/env.ts`, `tests/e2e/helpers/session-auth.ts`, `apps/cli/scripts/self-host-e2e/run.sh`, `apps/cli/scripts/self-host-e2e/schema-check.sh`, `tests/e2e/specs/*auth*`.
 
 ## Approach
-- Replace Supabase admin user creation/password grant fixtures with Better Auth admin/test helpers.
+- Replace Supabase admin user creation/password grant fixtures with Better Auth admin/test helpers; backend-side helpers should use the server Better Auth runtime `api.createUser` shape, not client-only admin APIs.
 - Update env fixture names from `KE2E_SUPABASE_*` to provider-neutral or Better Auth-specific names.
 - Update self-host E2E checks from `/auth/v1/health` and `/auth/v1/token` to Better Auth health/session/login flow.
+- Cover the task 5 owner bootstrap route behavior: fresh Better Auth owner creation calls `runtime.api.createUser` with `role: "admin"`, partial recovery can pass `data.id` when a Kortix personal owner already exists, and non-admin pre-existing Better Auth users are rejected for public setup recovery.
+- Assert concurrent/repeated owner bootstrap remains serialized/idempotent enough to avoid duplicate Better Auth users or duplicate Kortix personal owners.
 - Extend the task 3 middleware/preview-auth unit coverage for `AUTH_PRINCIPAL_KINDS`: Better Auth human cookie/session or short-lived bearer, PAT, service account, sandbox token, Kortix API key, signed opaque preview session, invalid token, and predictable legacy Supabase JWT rejection in fresh self-host mode.
 - Test `authenticatedFetch` under the cookie-first `BROWSER_API_AUTH_CONTRACT`, including that Better Auth cookie mode does not synthesize a pre-request 401 merely because no bearer token exists.
 - Test the actual task 4 SDK/web seam: compatibility helpers still expose `getSupabaseAccessToken*` / `getAuthToken*`, but fresh Better Auth mode returns no human bearer token and sets `platformConfig().browserAuthMode === "cookie"` so SDK/API fetches use `credentials: include`.
@@ -41,9 +43,11 @@ Do not only test web happy path. The API auth taxonomy is the risky surface and 
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 made provider-disabled startup non-fatal in fresh Better Auth self-host and routes no-provider session creation through `SANDBOX_PROVIDERS_UNAVAILABLE`; tests should assert that actual behavior. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 already added Better Auth middleware and preview-auth unit coverage plus signed `kortix_preview_` credentials, so this task extends that coverage into fixtures/E2E instead of re-specifying the old vague preview-token path. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.4 kept compatibility token helper names while switching fresh Better Auth browser/API and preview calls to cookie-first behavior with optional preview credential fallback. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.5 used server `runtime.api.createUser` with owner `role: "admin"`, `data.id` for orphan Kortix-owner recovery, advisory serialization, and explicit partial-state 409s. -->
 
 ## Acceptance
 - [ ] Tests can synthesize and authenticate Better Auth users without Supabase admin APIs.
+- [ ] Owner bootstrap tests cover complete owner state, Better Auth-user-only recovery, Kortix-owner-only recovery via `data.id`, non-admin pre-existing user rejection, mismatched partial-state rejection, and repeated/concurrent bootstrap safety.
 - [ ] Self-host E2E proves owner bootstrap, login, `/v1/accounts`, and `/v1/projects` against the new runtime.
 - [ ] Auth middleware tests cover every relevant `AUTH_PRINCIPAL_KINDS` path plus invalid and legacy Supabase-token behavior.
 - [ ] Browser API calls are tested under the cookie-first `BROWSER_API_AUTH_CONTRACT`.
