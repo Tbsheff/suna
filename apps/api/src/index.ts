@@ -22,6 +22,7 @@ import { prettyJSON } from 'hono/pretty-json';
 import { HTTPException } from 'hono/http-exception';
 import { config } from './config';
 import { BillingError } from './errors';
+import { parseOriginList, uniqueOriginList } from './shared/cors-origins';
 
 // ─── Sub-Service Imports ──────────────────────────────────────────────────── 
 
@@ -167,20 +168,20 @@ const localOrigins = [
   'http://localhost:3010',
   'http://127.0.0.1:3010',
 ];
-const extraOrigins = process.env.CORS_ALLOWED_ORIGINS
-  ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+const extraOrigins = parseOriginList(process.env.CORS_ALLOWED_ORIGINS ?? '');
+const betterAuthTrustedOrigins = config.KORTIX_AUTH_PROVIDER === 'better_auth'
+  ? parseOriginList(config.BETTER_AUTH_TRUSTED_ORIGINS)
   : [];
 const betterAuthExposeHeaders = config.BETTER_AUTH_EXPOSED_HEADERS
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
-const corsOrigins = [
-  ...new Set([
-    ...cloudOrigins,
-    ...localOrigins,  // Always include — needed for local dev and self-hosted
-    ...extraOrigins,
-  ]),
-];
+const corsOrigins = uniqueOriginList([
+  ...cloudOrigins,
+  ...localOrigins,  // Always include — needed for local dev and self-hosted
+  ...extraOrigins,
+  ...betterAuthTrustedOrigins,
+]);
 
 // Preview env (ephemeral per-PR API): also allow the matching preview frontends.
 // Their origins are dynamic per PR (Vercel deploy URLs + *.preview.kortix.com

@@ -27,8 +27,14 @@ CREATE TABLE IF NOT EXISTS better_auth."session" (
   updated_at timestamptz NOT NULL DEFAULT now(),
   ip_address text,
   user_agent text,
-  user_id uuid NOT NULL REFERENCES better_auth."user"(id) ON DELETE CASCADE,
-  impersonated_by uuid REFERENCES better_auth."user"(id) ON DELETE SET NULL
+  user_id uuid NOT NULL,
+  impersonated_by uuid,
+  CONSTRAINT session_user_id_user_id_fk
+    FOREIGN KEY (user_id) REFERENCES better_auth."user"(id)
+    ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT session_impersonated_by_user_id_fk
+    FOREIGN KEY (impersonated_by) REFERENCES better_auth."user"(id)
+    ON DELETE SET NULL ON UPDATE NO ACTION
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_better_auth_session_token
@@ -41,7 +47,7 @@ CREATE TABLE IF NOT EXISTS better_auth.account (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   account_id text NOT NULL,
   provider_id text NOT NULL,
-  user_id uuid NOT NULL REFERENCES better_auth."user"(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL,
   access_token text,
   refresh_token text,
   id_token text,
@@ -50,7 +56,10 @@ CREATE TABLE IF NOT EXISTS better_auth.account (
   scope text,
   password text,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT account_user_id_user_id_fk
+    FOREIGN KEY (user_id) REFERENCES better_auth."user"(id)
+    ON DELETE CASCADE ON UPDATE NO ACTION
 );
 
 CREATE INDEX IF NOT EXISTS idx_better_auth_account_user_id
