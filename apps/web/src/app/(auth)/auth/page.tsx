@@ -23,7 +23,7 @@ import { ConnectingScreen } from '@/components/dashboard/connecting-screen';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WallpaperBackground } from '@/components/ui/wallpaper-background';
-import { useAuth } from '@/features/providers/auth-provider';
+import { AUTH_SESSION_CHANGED_EVENT, useAuth } from '@/features/providers/auth-provider';
 import { invalidateTokenCache, setBootstrapAuthToken } from '@/lib/auth-token';
 import { clearLegacySupabaseAuthArtifacts } from '@/lib/auth/legacy-supabase-cleanup';
 import { buildMobileSessionHandoffUrl } from '@/lib/auth/mobile-handoff';
@@ -308,6 +308,10 @@ function AuthCardForm({
         } catch {
           // Server cookies still carry the session; fall through to redirect.
         }
+      }
+
+      if (betterAuthMode) {
+        window.dispatchEvent(new Event(AUTH_SESSION_CHANGED_EVENT));
       }
 
       const dest = (result as any)?.redirectTo || returnUrl;

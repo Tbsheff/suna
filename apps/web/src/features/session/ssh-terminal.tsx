@@ -81,7 +81,7 @@ function sanitizeTerminalChunk(chunk: string): string {
 let globalConnectionId = 0;
 
 export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: SSHTerminalProps) {
-  const { session } = useAuth();
+  const { session, user } = useAuth();
   const queryClient = useQueryClient();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
@@ -95,6 +95,7 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
   const [termReady, setTermReady] = useState(false);
   const [sshCommand, setSshCommand] = useState<string | null>(null);
+  const [sshToken, setSshToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const invalidateFileQueries = useCallback(() => {
@@ -109,7 +110,7 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
   }, [queryClient]);
 
   const getSSHCommand = useCallback(async () => {
-    if (!sandboxId) return;
+    if (!sandboxId) return null;
     try {
       const response = await backendApi.post<{ ssh_command: string; token: string }>(
         `/sandboxes/${sandboxId}/ssh/token`,
@@ -118,9 +119,14 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
       if (response.data?.ssh_command) {
         setSshCommand(response.data.ssh_command);
       }
+      if (response.data?.token) {
+        setSshToken(response.data.token);
+        return response.data.token;
+      }
     } catch (error) {
       console.error('Failed to get SSH command:', error);
     }
+    return null;
   }, [sandboxId]);
 
   const copySSHCommand = useCallback(() => {
@@ -131,6 +137,11 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
       setTimeout(() => setCopied(false), 2000);
     }
   }, [sshCommand]);
+
+  useEffect(() => {
+    setSshToken(null);
+    setSshCommand(null);
+  }, [sandboxId]);
 
   const disconnect = useCallback(() => {
     connectionIdRef.current = 0;
@@ -245,7 +256,7 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
   const reconnect = useCallback(() => {
     disconnect();
 
-    const accessToken = session?.access_token;
+    const accessToken = sshToken ?? session?.access_token;
     if (xtermRef.current && accessToken) {
       xtermRef.current.clear();
       xtermRef.current.writeln('\x1b[33mReconnecting...\x1b[0m');
@@ -256,7 +267,7 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
         }
       }, 300);
     }
-  }, [disconnect, session?.access_token, connectWebSocket]);
+  }, [disconnect, session?.access_token, sshToken, connectWebSocket]);
 
   useEffect(() => {
     if (!terminalRef.current) return;
@@ -358,14 +369,25 @@ export const SSHTerminal = memo(function SSHTerminal({ sandboxId, className }: S
   }, [isDark]);
 
   useEffect(() => {
-    if (!session?.access_token || !sandboxId || !xtermRef.current || !termReady || wsRef.current) {
+    if (!user?.id || !sandboxId || !xtermRef.current || !termReady || wsRef.current) {
       return;
     }
 
+    let cancelled = false;
+
     console.log('[SSHTerminal] Initiating connection...');
-    getSSHCommand();
-    connectWebSocket(session.access_token, xtermRef.current);
-  }, [session?.access_token, sandboxId, termReady, getSSHCommand, connectWebSocket]);
+    getSSHCommand().then((token) => {
+      if (cancelled || !xtermRef.current) return;
+      const accessToken = token ?? session?.access_token;
+      if (accessToken) {
+        connectWebSocket(accessToken, xtermRef.current);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, session?.access_token, sandboxId, termReady, getSSHCommand, connectWebSocket]);
 
   return (
     <div

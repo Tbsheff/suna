@@ -22,6 +22,8 @@ import {
 } from 'react';
 // Auth tracking moved to AuthEventTracker component (handles OAuth redirects)
 
+export const AUTH_SESSION_CHANGED_EVENT = 'kortix:auth-session-changed';
+
 type AuthContextType = {
   supabase: SupabaseClient | null;
   session: AuthSession | null;
@@ -74,6 +76,62 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const refreshBetterAuthSession = useCallback(
+    async ({ markLoading = false }: { markLoading?: boolean } = {}) => {
+      if (!betterAuthMode) return;
+      if (markLoading) setIsLoading(true);
+
+      try {
+        clearLegacySupabaseAuthArtifacts();
+        const response = await fetch(`${authApiBaseUrl(runtimeEnv)}/get-session`, {
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) {
+          if (response.status !== 401) {
+            console.warn(
+              '[AuthProvider] Better Auth session check failed:',
+              await betterAuthErrorMessage(response, response.statusText),
+            );
+          }
+          setSession(null);
+          setUser(null);
+          setCachedAuthToken(null);
+          setBootstrapAuthToken(null);
+          return;
+        }
+
+        const data = (await response.json()) as BetterAuthSessionResponse;
+        const resolvedUser = betterAuthUser(data);
+        setUser(resolvedUser);
+        setSession(
+          resolvedUser
+            ? {
+                user: resolvedUser,
+                expires_at: data?.session?.expiresAt
+                  ? Math.floor(new Date(data.session.expiresAt).getTime() / 1000)
+                  : undefined,
+              }
+            : null,
+        );
+        setCachedAuthToken(null);
+        setBootstrapAuthToken(null);
+        if (resolvedUser?.id) {
+          const prevUserId = safeGetItem('kortix-last-user-id');
+          if (prevUserId && prevUserId !== resolvedUser.id) {
+            await resetClientState();
+          }
+          safeSetItem('kortix-last-user-id', resolvedUser.id);
+        }
+      } catch (error) {
+        console.warn('[AuthProvider] Failed to refresh Better Auth session:', error);
+      } finally {
+        if (markLoading) setIsLoading(false);
+      }
+    },
+    [betterAuthMode, runtimeEnv],
+  );
+
   useEffect(() => {
     if (betterAuthMode) return;
     let cancelled = false;
@@ -90,57 +148,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     let cancelled = false;
     async function getInitialBetterAuthSession() {
-      try {
-        clearLegacySupabaseAuthArtifacts();
-        const response = await fetch(`${authApiBaseUrl(runtimeEnv)}/get-session`, {
-          credentials: 'include',
-          headers: { Accept: 'application/json' },
-        });
-        if (!response.ok) {
-          if (response.status !== 401) {
-            console.warn(
-              '[AuthProvider] Better Auth session check failed:',
-              await betterAuthErrorMessage(response, response.statusText),
-            );
-          }
-          if (!cancelled) {
-            setSession(null);
-            setUser(null);
-            setCachedAuthToken(null);
-            setBootstrapAuthToken(null);
-          }
-          return;
-        }
-
-        const data = (await response.json()) as BetterAuthSessionResponse;
-        const resolvedUser = betterAuthUser(data);
-        if (!cancelled) {
-          setUser(resolvedUser);
-          setSession(
-            resolvedUser
-              ? {
-                  user: resolvedUser,
-                  expires_at: data?.session?.expiresAt
-                    ? Math.floor(new Date(data.session.expiresAt).getTime() / 1000)
-                    : undefined,
-                }
-              : null,
-          );
-          setCachedAuthToken(null);
-          setBootstrapAuthToken(null);
-          if (resolvedUser?.id) {
-            const prevUserId = safeGetItem('kortix-last-user-id');
-            if (prevUserId && prevUserId !== resolvedUser.id) {
-              await resetClientState();
-            }
-            safeSetItem('kortix-last-user-id', resolvedUser.id);
-          }
-        }
-      } catch (error) {
-        console.warn('[AuthProvider] Failed to bootstrap Better Auth session:', error);
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
+      await refreshBetterAuthSession({ markLoading: true });
+      if (cancelled) setIsLoading(false);
     }
 
     getInitialBetterAuthSession();
@@ -148,7 +157,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true;
     };
-  }, [betterAuthMode, runtimeEnv]);
+  }, [betterAuthMode, refreshBetterAuthSession]);
+
+  useEffect(() => {
+    if (!betterAuthMode) return;
+    const onSessionChanged = () => {
+      void refreshBetterAuthSession();
+    };
+    window.addEventListener(AUTH_SESSION_CHANGED_EVENT, onSessionChanged);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_CHANGED_EVENT, onSessionChanged);
+    };
+  }, [betterAuthMode, refreshBetterAuthSession]);
 
   useEffect(() => {
     if (betterAuthMode || !supabase) return;

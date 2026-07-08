@@ -38,7 +38,13 @@ getAuthToken.openapi(
       'subdomain-based preview routing without ?token= on every request.',
     ...auth,
     responses: {
-      200: json(z.object({ ok: z.boolean() }), 'Cookie set'),
+      200: json(
+        z.object({
+          ok: z.boolean(),
+          preview_token: z.string().optional(),
+        }),
+        'Cookie set',
+      ),
       401: json(ErrorSchema, 'Unauthorized'),
     },
   }),
@@ -110,7 +116,7 @@ getAuthToken.openapi(
       { append: true },
     );
 
-    return c.json({ ok: true }, 200);
+    return c.json({ ok: true, preview_token: previewCredential }, 200);
   },
 );
 

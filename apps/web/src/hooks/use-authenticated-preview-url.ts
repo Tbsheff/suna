@@ -16,6 +16,34 @@ import { useEffect, useState } from 'react';
 // existing import sites keep resolving.
 export { appendPreviewToken, buildPreviewAuthEndpoint, isSubdomainPreviewUrl };
 
+type PreviewAuthResponse = {
+  ok?: boolean;
+  preview_token?: string;
+};
+
+async function mintPreviewCredential(
+  authEndpoint: string,
+  token: string | null,
+): Promise<string | null> {
+  const response = await fetch(authEndpoint, {
+    method: 'POST',
+    credentials: 'include',
+    headers: token
+      ? {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        }
+      : { 'Content-Type': 'application/json' },
+  });
+  if (!response.ok) return null;
+  try {
+    const data = (await response.json()) as PreviewAuthResponse;
+    return typeof data.preview_token === 'string' ? data.preview_token : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pre-authenticates preview proxy URLs via cookie-based auth.
  *
@@ -60,36 +88,28 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
         return;
       }
 
-      // Subdomain previews (p{port}-{sandbox}.host/) — the /v1/p/ session cookie
-      // never reaches them, so authenticate the first request with a one-shot
-      // ?token. The subdomain proxy validates it, marks the subdomain authed
-      // in-memory for sub-resources, and strips the token before forwarding.
-      if (isSubdomainPreviewUrl(previewUrl) && token) {
-        setAuthenticatedUrl(appendPreviewToken(previewUrl, token));
-        return;
-      }
-
       const authEndpoint = buildPreviewAuthEndpoint(previewUrl, serverUrl);
       if (!authEndpoint) {
         setAuthenticatedUrl(previewUrl);
         return;
       }
 
-      // Authenticate via POST — sets __preview_session cookie
+      let previewCredential: string | null = null;
+
+      // Authenticate via POST — sets __preview_session cookie and returns the
+      // opaque preview credential for subdomain first-request auth.
       try {
-        await fetch(authEndpoint, {
-          method: 'POST',
-          credentials: 'include',
-          headers: token
-            ? {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              }
-            : { 'Content-Type': 'application/json' },
-        });
+        previewCredential = await mintPreviewCredential(authEndpoint, token);
       } catch {
         // Auth endpoint failed — expose bare URL anyway (will 401 on load,
         // but better than hanging forever).
+      }
+
+      // Subdomain previews (p{port}-{sandbox}.host/) cannot receive the host-only
+      // /v1/p/ cookie, so pass the opaque preview credential as a one-shot token.
+      if (isSubdomainPreviewUrl(previewUrl) && previewCredential) {
+        setAuthenticatedUrl(appendPreviewToken(previewUrl, previewCredential));
+        return;
       }
 
       // Also pre-authenticate the subdomain (local mode uses an in-memory
@@ -98,7 +118,7 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
         await fetch(previewUrl, {
           method: 'HEAD',
           credentials: 'include',
-          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+          ...(previewCredential ? { headers: { Authorization: `Bearer ${previewCredential}` } } : {}),
         });
       } catch {
         // Pre-auth failed — proceed anyway, cookie should handle it.
@@ -127,16 +147,7 @@ export function useAuthenticatedPreviewUrl(previewUrl: string): string | null {
         }
 
         try {
-          await fetch(authEndpoint, {
-            method: 'POST',
-            credentials: 'include',
-            headers: token
-              ? {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                }
-              : { 'Content-Type': 'application/json' },
-          });
+          await mintPreviewCredential(authEndpoint, token);
         } catch {
           // Refresh failed — cookie is still valid for a while
         }

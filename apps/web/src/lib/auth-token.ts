@@ -98,6 +98,10 @@ export async function getSupabaseAccessTokenWithRetry(options?: {
   baseDelayMs?: number;
   invalidateBetweenAttempts?: boolean;
 }): Promise<string | null> {
+  if (isBetterAuthCookieMode()) {
+    return null;
+  }
+
   const {
     attempts = TOKEN_HYDRATION_RETRIES,
     baseDelayMs = TOKEN_HYDRATION_BASE_DELAY,
