@@ -11,7 +11,7 @@ Replace first-owner setup with Better Auth admin/user creation and preserve Kort
 ## Approach
 - Replace Supabase admin `listUsers`/`createUser` calls with Better Auth admin/server APIs.
 - Reuse `bootstrapPersonalAccount` so `accountId === userId`, owner membership, and setup state remain consistent.
-- Require Better Auth-created user IDs to be UUID-compatible before using them as account IDs.
+- Require Better Auth-created user IDs to pass `isUuidCompatibleUserId` from `apps/api/src/auth/principal.ts` before using them as account IDs.
 - Define idempotency truth across both Better Auth users and Kortix account/member state, not only one side.
 - Handle partial states explicitly: user-created/account-missing, account-created/user-missing, duplicate owner email, and migrated-user-present.
 - Return clear errors for missing auth runtime, duplicate owner, and partial account bootstrap failure.
@@ -28,6 +28,8 @@ Replace first-owner setup with Better Auth admin/user creation and preserve Kort
 
 ## Key context
 The owner bootstrap route is public by design only while setup is incomplete. Preserve that gate carefully when swapping auth providers.
+
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 used `isUuidCompatibleUserId` / `UUID_COMPATIBLE_USER_ID_PATTERN` for Better Auth IDs, not an unspecified UUID check. -->
 
 ## Acceptance
 - [ ] Fresh self-host can create the first owner without Supabase admin APIs.

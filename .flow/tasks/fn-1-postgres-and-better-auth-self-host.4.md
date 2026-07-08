@@ -11,8 +11,8 @@ Migrate the Next web auth surface from Supabase clients/actions/providers to Bet
 ## Approach
 - Replace Supabase browser/server clients with Better Auth client/server helpers for Better Auth self-host mode while preserving legacy Supabase behavior behind the provider/deployment boundary.
 - Rename the web token helper to provider-neutral naming while keeping compatibility exports for existing call sites during migration.
-- Decide and implement `authenticatedFetch` behavior: either browser calls send `credentials: include` without requiring a bearer token, or the helper obtains a short-lived Better Auth bearer/JWT through a defined refresh path.
-- Preserve token caching/deduplication/retry behavior only where token material still exists.
+- Implement the task 1 browser contract from `BROWSER_API_AUTH_CONTRACT`: Better Auth browser calls default to `credentials: include` without requiring a bearer token; short-lived bearer/JWT support is an explicit fallback path only when enabled.
+- Preserve token caching/deduplication/retry behavior only where token material still exists; cookie-only Better Auth requests should not inherit the legacy "no bearer means synthesize 401 before request" behavior.
 - Clear stale Supabase cookies/cache on migration or logout.
 - Make OAuth, MFA, and SSO UI states explicit when those providers/plugins are out of v1 scope.
 
@@ -35,10 +35,12 @@ Relevant UX work is mostly auth forms/settings states. Preserve existing form de
 ## Key context
 Better Auth's Next integration can own route handlers or the API can own Hono routes. This spec prefers API-owned auth routes for self-host consistency, but web code must still handle cookies/trusted origins correctly.
 
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 chose the cookie-first `BROWSER_API_AUTH_CONTRACT`, not an undecided cookie-vs-bearer browser contract. -->
+
 ## Acceptance
 - [ ] Sign up, sign in, sign out, and refresh-session flows work without importing Supabase clients in Better Auth self-host mode.
 - [ ] Legacy Supabase-backed web deployments remain on their existing Supabase client path until a separate cutover.
-- [ ] Existing API fetch call sites either work with cookie credentials or obtain short-lived Better Auth bearer/JWT material through the provider-neutral helper.
+- [ ] Existing API fetch call sites work with Better Auth cookie credentials by default, with short-lived Better Auth bearer/JWT material only through an explicit enabled fallback path.
 - [ ] Browser auth does not require storing long-lived bearer tokens in localStorage.
 - [ ] Deferred OAuth, MFA, and SSO paths are hidden, disabled, or messaged clearly instead of calling Supabase APIs.
 - [ ] Stale Supabase cookies/tokens are cleared or ignored during logout/migration.

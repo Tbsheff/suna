@@ -10,7 +10,7 @@ Update documentation, env templates, and user/operator messaging so the new self
 
 ## Approach
 - Document the fresh self-host architecture as Postgres + Better Auth, not Supabase-local.
-- List required env vars, generated secrets, supported origins/cookie settings, exposed headers, and startup diagnostics.
+- List the task 1 env contract names exactly: `KORTIX_AUTH_PROVIDER`, `KORTIX_AUTH_DEPLOYMENT_MODE`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_COOKIE_*`, `BETTER_AUTH_EXPOSED_HEADERS`, bearer/JWT toggles, `BETTER_AUTH_BROWSER_API_AUTH_MODE`, and `BETTER_AUTH_PREVIEW_CREDENTIAL_MODE`.
 - Document cutover semantics: backup first, existing sessions invalidated, password/hash/OAuth/MFA/SSO migration limitations, and rollback expectations.
 - Update security docs to explain cookie/session/bearer/JWT/API-key boundaries.
 - Update auth UI/operator messaging for disabled/deferred OAuth, MFA, SSO, mobile, and storage replacement scope.
@@ -41,10 +41,12 @@ Any visible auth/settings messaging should be terse and operational: tell users 
 ## Key context
 Docs are part of the acceptance for the runtime migration because stale Supabase env names and setup commands will make fresh installs fail even when code is correct.
 
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names plus `BROWSER_API_AUTH_CONTRACT` and `PREVIEW_AUTH_CREDENTIAL_CONTRACT`, not only high-level documentation topics. -->
+
 ## Acceptance
 - [ ] Self-host docs and CLI docs describe Postgres + Better Auth services, env vars, startup, and owner bootstrap.
 - [ ] DB migration docs no longer require Supabase Auth objects for the fresh path, or clearly label any legacy shims.
-- [ ] Security/testing docs use provider-neutral principal terminology instead of “Supabase JWT” for human auth.
+- [ ] Security/testing docs use provider-neutral principal terminology from `AUTH_PRINCIPAL_KINDS` instead of “Supabase JWT” for human auth.
 - [ ] OAuth, MFA, SSO, mobile, and storage replacement status is documented as supported, disabled, or deferred with next-step guidance.
 - [ ] Better Auth schema namespace and auth-only smoke verification are documented.
 - [ ] Better Auth secret generation/storage follows the existing secret-management/dotenvx policy.

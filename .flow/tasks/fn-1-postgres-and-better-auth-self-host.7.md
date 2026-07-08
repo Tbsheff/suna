@@ -12,9 +12,9 @@ Replace Supabase-coupled test fixtures, auth helpers, and self-host E2E checks w
 - Replace Supabase admin user creation/password grant fixtures with Better Auth admin/test helpers.
 - Update env fixture names from `KE2E_SUPABASE_*` to provider-neutral or Better Auth-specific names.
 - Update self-host E2E checks from `/auth/v1/health` and `/auth/v1/token` to Better Auth health/session/login flow.
-- Add middleware matrix coverage for Better Auth human cookie/session or bearer, PAT, service account, sandbox token, invalid token, and legacy Supabase JWT behavior.
-- Test `authenticatedFetch` under the chosen cookie/bearer contract.
-- Test preview credential mint/refresh for Hono preview auth, subdomain preview where applicable, and WebSocket upgrade token handling.
+- Add middleware matrix coverage for `AUTH_PRINCIPAL_KINDS`: Better Auth human cookie/session or short-lived bearer, PAT, service account, sandbox token, Kortix API key, preview session, invalid token, and legacy Supabase JWT behavior.
+- Test `authenticatedFetch` under the cookie-first `BROWSER_API_AUTH_CONTRACT`, including that Better Auth cookie mode does not synthesize a pre-request 401 merely because no bearer token exists.
+- Test preview credential mint/refresh against `PREVIEW_AUTH_CREDENTIAL_CONTRACT` for Hono preview auth, subdomain preview where applicable, and WebSocket upgrade token handling.
 - Add an auth-only self-host smoke check that does not require Daytona credentials, including proof that the API starts with sandbox provisioning disabled or unavailable. Keep the full E2E path documented for sandbox-capable environments.
 - Keep cleanup/gc helpers from deleting `auth.users` directly unless a legacy migration test intentionally owns that path.
 
@@ -34,12 +34,14 @@ Replace Supabase-coupled test fixtures, auth helpers, and self-host E2E checks w
 ## Key context
 Do not only test web happy path. The API auth taxonomy is the risky surface and needs separate assertions for each token class.
 
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped `AUTH_PRINCIPAL_KINDS`, `BROWSER_API_AUTH_CONTRACT`, and `PREVIEW_AUTH_CREDENTIAL_CONTRACT`, not an unnamed/undecided test taxonomy. -->
+
 ## Acceptance
 - [ ] Tests can synthesize and authenticate Better Auth users without Supabase admin APIs.
 - [ ] Self-host E2E proves owner bootstrap, login, `/v1/accounts`, and `/v1/projects` against the new runtime.
-- [ ] Auth middleware tests cover human Better Auth, PAT, service account, sandbox/preview, invalid, and legacy Supabase-token paths.
-- [ ] Browser API calls are tested under the chosen cookie/bearer auth contract.
-- [ ] Preview iframe/proxy/WebSocket paths are tested with the new preview credential flow.
+- [ ] Auth middleware tests cover every relevant `AUTH_PRINCIPAL_KINDS` path plus invalid and legacy Supabase-token behavior.
+- [ ] Browser API calls are tested under the cookie-first `BROWSER_API_AUTH_CONTRACT`.
+- [ ] Preview iframe/proxy/WebSocket paths are tested with the opaque preview credential flow from `PREVIEW_AUTH_CREDENTIAL_CONTRACT`.
 - [ ] Auth-only self-host smoke passes without Daytona credentials, while the full E2E declares its sandbox credential requirements.
 - [ ] Sandbox-dependent endpoints return clear unavailable errors in auth-only mode instead of preventing API startup.
 - [ ] Test docs/env names no longer require Supabase for fresh self-host auth runs.

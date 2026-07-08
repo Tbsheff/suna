@@ -11,10 +11,9 @@ Add the Better Auth server runtime and database schema/migration path in paralle
 ## Approach
 - Add Better Auth core plus the v1 plugin set: Admin, Bearer, and JWT/JWKS only when needed for API interoperability.
 - Prefer a Drizzle-owned schema/migration flow that fits `packages/db`; Better Auth tables should live in a dedicated `better_auth` schema unless an adapter limitation is documented. If using the direct PostgreSQL adapter for an initial spike, record why and configure equivalent pool, timeout, and connection-budget limits.
-- Ensure Better Auth user IDs are UUID-compatible with existing Kortix UUID columns and the `accountId === userId` convention.
+- Ensure Better Auth user IDs pass `isUuidCompatibleUserId` / `UUID_COMPATIBLE_USER_ID_PATTERN` from `apps/api/src/auth/principal.ts` before they are used with existing Kortix UUID columns and the `accountId === userId` convention.
 - Rewrite or split the migration bootstrap so the fresh Better Auth/Postgres path does not wait for GoTrue-created `auth.users`.
-- Make Supabase env validation optional/non-fatal in Better Auth self-host mode while preserving legacy-mode validation where still supported.
-- Add auth-provider/deployment-mode config so Better Auth changes are gated to fresh self-host until a separate managed/dev cutover.
+- Consume the existing `KORTIX_AUTH_PROVIDER` / `KORTIX_AUTH_DEPLOYMENT_MODE` config boundary: Better Auth is valid only for `fresh_self_host`, and legacy/dev/managed Supabase modes must keep their existing validation.
 - Ensure auth-only self-host mode can start without Daytona credentials by disabling sandbox providers or making sandbox provider validation non-fatal in that mode.
 - Inventory bootstrap/migration dependencies on `auth`, `storage`, `basejump`, Supabase roles, JWT claims, `auth.uid()`, and `auth.role()`; remove/replace them or label intentional compatibility shims.
 - Mount Better Auth Hono routes under the API with CORS registered before auth routes and with explicit allowed origins/credentials/header exposure.
@@ -37,6 +36,8 @@ Add the Better Auth server runtime and database schema/migration path in paralle
 ## Key context
 Better Auth's direct migrate flow differs by adapter. For Drizzle, plan for generated schema and repo-owned migrations, not runtime auto-migration. Hono cookie auth needs explicit CORS credentials and trusted origins.
 
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped `apps/api/src/auth/principal.ts` helpers and `KORTIX_AUTH_PROVIDER` / `KORTIX_AUTH_DEPLOYMENT_MODE` gating, not an unnamed future config boundary. -->
+
 ## Acceptance
 - [ ] Better Auth server config can initialize against Postgres with required secrets/origins validated.
 - [ ] Better Auth tables use the documented schema namespace consistently in schema, migrations, and smoke tests.
@@ -44,8 +45,8 @@ Better Auth's direct migrate flow differs by adapter. For Drizzle, plan for gene
 - [ ] Database schema/migration ownership is explicit and checked into the repo migration path.
 - [ ] A smoke test or script can create/read a UUID-compatible Better Auth user/session in the test database.
 - [ ] Fresh bootstrap no longer blocks on GoTrue-created `auth.users`.
-- [ ] Better Auth self-host mode does not fatal-validate `SUPABASE_URL` or `SUPABASE_SERVICE_ROLE_KEY` at API startup.
-- [ ] Legacy Supabase-backed modes still validate and use Supabase config until explicitly cut over.
+- [ ] Better Auth `fresh_self_host` mode does not fatal-validate `SUPABASE_URL` or `SUPABASE_SERVICE_ROLE_KEY` at API startup, while unsupported Better Auth deployment modes fail clearly.
+- [ ] Legacy Supabase-backed `dev`, `managed`, and `legacy_self_host` modes still validate and use Supabase config until explicitly cut over.
 - [ ] Auth-only self-host mode can start API without Daytona credentials, with sandbox-dependent features unavailable rather than fatal.
 - [ ] Supabase/basejump/storage/auth-role migration assumptions are inventoried and either replaced or intentionally shimmed.
 - [ ] Better Auth DB access reuses repo operational DB conventions or documents equivalent pool/timeout/connection-budget controls.
