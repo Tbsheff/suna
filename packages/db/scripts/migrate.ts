@@ -22,6 +22,7 @@ import { join } from 'node:path';
  */
 import { runner } from 'node-pg-migrate';
 import pg from 'pg';
+import { isOptionalFreshSelfHostBootstrapStatement } from './bootstrap-filter';
 
 const MIGRATIONS_DIR = join(import.meta.dir, '..', 'migrations');
 const BOOTSTRAP_SQL = join(import.meta.dir, '..', 'drizzle', '0000_bootstrap.sql');
@@ -67,7 +68,7 @@ const fmtUrl = (u: string) => {
   }
 };
 
-type AuthBootstrapMode = 'supabase_compatible' | 'better_auth_fresh_self_host';
+export type AuthBootstrapMode = 'supabase_compatible' | 'better_auth_fresh_self_host';
 
 function resolveAuthBootstrapMode(): AuthBootstrapMode {
   const authProvider =
@@ -176,6 +177,7 @@ async function selfHostBootstrapIfFresh(databaseUrl: string): Promise<void> {
     const text = readFileSync(BOOTSTRAP_SQL, 'utf-8');
     let applied = 0;
     let skippedStorage = 0;
+    let skippedOptional = 0;
     // drizzle separates statements with this sentinel; we can't split on ';'
     // because function bodies contain semicolons. Run every statement on the
     // SAME session so the leading `SET check_function_bodies = false` persists.
@@ -184,6 +186,10 @@ async function selfHostBootstrapIfFresh(databaseUrl: string): Promise<void> {
       if (!stmt) continue;
       const code = stmt.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim();
       if (!code) continue; // comment-only chunk
+      if (isOptionalFreshSelfHostBootstrapStatement(stmt, authMode)) {
+        skippedOptional++;
+        continue;
+      }
       try {
         await client.query(stmt);
         applied++;
@@ -201,7 +207,7 @@ async function selfHostBootstrapIfFresh(databaseUrl: string): Promise<void> {
         throw err;
       }
     }
-    console.log(`[migrate] bootstrap complete (${applied} statements applied, ${skippedStorage} storage statements skipped).`);
+    console.log(`[migrate] bootstrap complete (${applied} statements applied, ${skippedStorage} storage statements skipped, ${skippedOptional} optional statements skipped).`);
   } finally {
     await client.end();
   }
