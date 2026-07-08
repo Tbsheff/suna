@@ -15,6 +15,7 @@ Update the self-host CLI generator so fresh installs use normal Postgres and Bet
 - Add or preserve an auth-only self-host smoke path that stops before sandbox provisioning and does not require Daytona credentials.
 - Generate auth-only mode config that disables sandbox providers or makes sandbox validation non-fatal so the API can start for auth smoke checks.
 - Ensure generated frontend env exposes Better Auth/API config and does not require Supabase public URL or anon key for the shipped web bundle.
+- Generate the public web auth mode vars task 4 actually reads: `KORTIX_PUBLIC_AUTH_PROVIDER=better_auth` / `KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE=fresh_self_host` (or the existing `NEXT_PUBLIC_*` equivalents). The web then derives SDK `browserAuthMode: "cookie"` internally; do not expect a public `BETTER_AUTH_BROWSER_API_AUTH_MODE` read in `apps/web/src/lib/env-config.ts`.
 - Wire the generated migrator to the task 2 `packages/db/scripts/migrate.ts up` behavior: with `KORTIX_AUTH_PROVIDER=better_auth` and `KORTIX_AUTH_DEPLOYMENT_MODE=fresh_self_host`, it runs the no-GoTrue `better_auth_fresh_self_host` bootstrap shims automatically.
 - For auth-only generated config, prefer `ALLOWED_SANDBOX_PROVIDERS=none` so startup treats sandbox credentials as non-fatal and sandbox-dependent routes return the existing unavailable response.
 - Keep old Supabase runtime only if explicitly added as a legacy migration mode, not the default fresh install path.
@@ -37,6 +38,7 @@ Removing Supabase services before Better Auth setup/bootstrap/web auth works wil
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.1 shipped exact `BETTER_AUTH_*` env names and the cookie-first browser auth contract, not only a conceptual env boundary. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.2 used `better_auth_fresh_self_host` bootstrap shims and `ALLOWED_SANDBOX_PROVIDERS=none`/provider-unavailable behavior, not a future CLI-owned migration rewrite. -->
 <!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.3 signs opaque preview credentials with the existing `API_KEY_SECRET`, so generated fresh self-host env must include it. -->
+<!-- Updated by plan-sync: fn-1-postgres-and-better-auth-self-host.4 derives web cookie mode from `KORTIX_PUBLIC_AUTH_PROVIDER`/`KORTIX_PUBLIC_AUTH_DEPLOYMENT_MODE` and SDK `browserAuthMode`, not from a direct public `BETTER_AUTH_BROWSER_API_AUTH_MODE` env read. -->
 
 ## Acceptance
 - [ ] Generated compose has Postgres, API, web, migrator, and existing non-auth services but no GoTrue/PostgREST/Kong in the fresh path.
@@ -45,7 +47,7 @@ Removing Supabase services before Better Auth setup/bootstrap/web auth works wil
 - [ ] Existing `kortix self-host` commands still start, stop, configure, and report status for the new service names.
 - [ ] Self-host scripts expose an auth-only smoke mode for Postgres, Better Auth, owner bootstrap, login, accounts, and projects without Daytona credentials.
 - [ ] Auth-only generated config starts the API with sandbox provisioning disabled (`ALLOWED_SANDBOX_PROVIDERS=none`) or clearly unavailable, not fatal.
-- [ ] Generated frontend/API env matches the cookie-first `BROWSER_API_AUTH_CONTRACT` from task 1 and any fallback implemented in task 4.
+- [ ] Generated frontend/API env matches the cookie-first `BROWSER_API_AUTH_CONTRACT` from task 1 and task 4's actual public web env seam plus SDK `browserAuthMode` fallback.
 
 ## Done summary
 

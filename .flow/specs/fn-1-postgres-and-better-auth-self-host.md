@@ -90,7 +90,7 @@ Task fn-1-postgres-and-better-auth-self-host.1 proves the fundamental approach b
 | R10 | User IDs remain UUID-compatible | fn-1-postgres-and-better-auth-self-host.1, fn-1-postgres-and-better-auth-self-host.2, fn-1-postgres-and-better-auth-self-host.5 | — |
 | R11 | Fresh Postgres bootstrap removes or labels Supabase assumptions | fn-1-postgres-and-better-auth-self-host.2, fn-1-postgres-and-better-auth-self-host.6, fn-1-postgres-and-better-auth-self-host.8 | — |
 | R12 | Browser API auth contract is explicit and implemented | fn-1-postgres-and-better-auth-self-host.1, fn-1-postgres-and-better-auth-self-host.3, fn-1-postgres-and-better-auth-self-host.4, fn-1-postgres-and-better-auth-self-host.7 | — |
-| R13 | Preview auth credential flow is explicit and tested | fn-1-postgres-and-better-auth-self-host.1, fn-1-postgres-and-better-auth-self-host.3, fn-1-postgres-and-better-auth-self-host.7 | — |
+| R13 | Preview auth credential flow is explicit and tested | fn-1-postgres-and-better-auth-self-host.1, fn-1-postgres-and-better-auth-self-host.3, fn-1-postgres-and-better-auth-self-host.4, fn-1-postgres-and-better-auth-self-host.7 | — |
 | R14 | Auth-only self-host smoke avoids sandbox credential dependency | fn-1-postgres-and-better-auth-self-host.6, fn-1-postgres-and-better-auth-self-host.7, fn-1-postgres-and-better-auth-self-host.8 | — |
 | R15 | Better Auth schema namespace is fixed | fn-1-postgres-and-better-auth-self-host.2, fn-1-postgres-and-better-auth-self-host.8 | — |
 | R16 | Auth-only smoke starts without sandbox provider credentials | fn-1-postgres-and-better-auth-self-host.2, fn-1-postgres-and-better-auth-self-host.6, fn-1-postgres-and-better-auth-self-host.7, fn-1-postgres-and-better-auth-self-host.8 | — |
