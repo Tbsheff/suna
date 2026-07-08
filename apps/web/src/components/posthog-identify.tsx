@@ -1,24 +1,21 @@
 'use client';
 
+import { useAuth } from '@/features/providers/auth-provider';
 import posthog from 'posthog-js';
 import { useEffect } from 'react';
-import { createClient } from '@/lib/supabase/client';
 
 export const PostHogIdentify = () => {
-  useEffect(() => {
-    const supabase = createClient();
-    const listener = supabase.auth.onAuthStateChange((_, session) => {
-      if (session) {
-        posthog.identify(session.user.id, { email: session.user.email });
-      } else {
-        posthog.reset();
-      }
-    });
+  const { user, isLoading } = useAuth();
 
-    return () => {
-      listener.data.subscription.unsubscribe();
-    };
-  }, []);
+  useEffect(() => {
+    if (isLoading) return;
+
+    if (user?.id) {
+      posthog.identify(user.id, { email: user.email });
+    } else {
+      posthog.reset();
+    }
+  }, [isLoading, user?.email, user?.id]);
 
   return null;
 };
