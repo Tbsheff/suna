@@ -10,9 +10,10 @@ import { isPlatformAdmin } from '../../shared/platform-roles';
 import { resolveAccountId } from '../../shared/resolve-account';
 import { getSupabase } from '../../shared/supabase';
 import { ttlMemo } from '../../shared/ttl-memo';
+import { config } from '../../config';
 import { effectiveProjectRole, roleAllows, type AccountRole, type ProjectAccessAction, type ProjectRole } from '../access';
-import { accountMembers, projectMembers, projectSessions, projects } from '@kortix/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { accountMembers, betterAuthUser, projectMembers, projectSessions, projects } from '@kortix/db';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { FREE_TIER_PROJECT_LIMIT, maxProjectsForAccount } from '../../shared/account-limits';
@@ -270,6 +271,22 @@ export interface UserIdentity {
 export async function resolveUserIdentities(userIds: string[]): Promise<Map<string, UserIdentity>> {
   const result = new Map<string, UserIdentity>();
   if (userIds.length === 0) return result;
+
+  if (config.KORTIX_AUTH_PROVIDER === 'better_auth') {
+    const rows = await db
+      .select({ id: betterAuthUser.id, email: betterAuthUser.email })
+      .from(betterAuthUser)
+      .where(inArray(betterAuthUser.id, userIds));
+    const byId = new Map(rows.map((row) => [row.id, row.email] as const));
+    for (const uid of userIds) {
+      result.set(uid, {
+        email: byId.get(uid) ?? null,
+        exists: byId.has(uid),
+      });
+    }
+    return result;
+  }
+
   const supabase = getSupabase();
   await Promise.all(
     userIds.map(async (uid) => {

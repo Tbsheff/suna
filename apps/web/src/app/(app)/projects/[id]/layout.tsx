@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { ProjectAccessBoundary } from '@/components/projects/project-access-boundary';
 import { SessionStreamKeeper } from '@/components/projects/session-stream-keeper';
 import { SandboxLoadingBoundary } from '@/features/session/sandbox-loading-boundary';
-import { createClient } from '@/lib/supabase/server';
+import { getServerAuthUser } from '@/lib/auth/server';
 
 interface ProjectLayoutProps {
   children: React.ReactNode;
@@ -12,10 +12,7 @@ interface ProjectLayoutProps {
 }
 
 export default async function ProjectLayout({ children, params }: ProjectLayoutProps) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerAuthUser();
   if (!user) redirect('/auth');
 
   void (await cookies());
